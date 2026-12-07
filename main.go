@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cwebb612/we-up/internal/alert"
 	"github.com/cwebb612/we-up/internal/api"
 	"github.com/cwebb612/we-up/internal/check"
 	"github.com/cwebb612/we-up/internal/config"
@@ -70,7 +71,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) er
 }
 
 // serve runs We Up until ctx is cancelled, then shuts down in order:
-// HTTP server, then checks, then the database.
+// HTTP server, then checks, then alerts, then the database.
 func serve(ctx context.Context, cfg config.Config, logOut io.Writer) error {
 	log := slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	slog.SetDefault(log)
@@ -82,10 +83,16 @@ func serve(ctx context.Context, cfg config.Config, logOut io.Writer) error {
 	}
 	defer database.Close()
 
+	userAgent := "we-up/" + version
+	alerts := alert.New(database, alert.Options{Logger: log, UserAgent: userAgent})
+	alerts.Start(ctx)
+	defer alerts.Stop() // after the scheduler stops, so no new alerts arrive
+
 	scheduler := check.New(database, check.Options{
 		Logger:        log,
-		UserAgent:     "we-up/" + version,
+		UserAgent:     userAgent,
 		RetentionDays: cfg.RetentionDays,
+		OnEvent:       alerts.Notify,
 	})
 	defer scheduler.Stop() // waits for running checks, before the database closes
 	if err := scheduler.Start(ctx); err != nil {
@@ -98,7 +105,7 @@ func serve(ctx context.Context, cfg config.Config, logOut io.Writer) error {
 		return fmt.Errorf("listen on %s: %w", cfg.Addr(), err)
 	}
 	srv := &http.Server{
-		Handler:           api.New(api.Options{DB: database, Checks: scheduler, UI: ui.Dist(), Logger: log}),
+		Handler:           api.New(api.Options{DB: database, Checks: scheduler, Alerts: alerts, UI: ui.Dist(), Logger: log}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

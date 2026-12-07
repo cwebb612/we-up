@@ -240,7 +240,7 @@ func (s *server) updateMonitor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if m.Type != old.Type || m.Target != old.Target {
-		m.CertExpiresAt = nil // it belonged to the old target
+		m.CertExpiresAt, m.CertAlertDays = nil, 0 // they belonged to the old target
 	}
 
 	m, err := s.db.UpdateMonitor(r.Context(), m)

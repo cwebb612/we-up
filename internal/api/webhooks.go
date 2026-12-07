@@ -79,13 +79,8 @@ func (s *server) createWebhook(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) updateWebhook(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+	wh, ok := s.loadWebhook(w, r)
 	if !ok {
-		return
-	}
-	wh, err := s.db.GetWebhook(r.Context(), id)
-	if err != nil {
-		s.dbError(w, r, err, "webhook", id)
 		return
 	}
 	var in webhookInput
@@ -98,7 +93,7 @@ func (s *server) updateWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.db.UpdateWebhook(r.Context(), wh); err != nil {
-		s.dbError(w, r, err, "webhook", id)
+		s.dbError(w, r, err, "webhook", wh.ID)
 		return
 	}
 	writeData(w, http.StatusOK, toWebhookJSON(wh))
@@ -114,4 +109,33 @@ func (s *server) deleteWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// testWebhook sends one test alert now and reports the result. A failure
+// is 502 with the reason, for example "webhook answered 404 Not Found".
+func (s *server) testWebhook(w http.ResponseWriter, r *http.Request) {
+	wh, ok := s.loadWebhook(w, r)
+	if !ok {
+		return
+	}
+	if err := s.alerts.Test(r.Context(), wh); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// loadWebhook reads the webhook named by {id}. On failure it writes the
+// error response and returns false.
+func (s *server) loadWebhook(w http.ResponseWriter, r *http.Request) (db.Webhook, bool) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return db.Webhook{}, false
+	}
+	wh, err := s.db.GetWebhook(r.Context(), id)
+	if err != nil {
+		s.dbError(w, r, err, "webhook", id)
+		return db.Webhook{}, false
+	}
+	return wh, true
 }

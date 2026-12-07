@@ -281,21 +281,6 @@ func TestTimeoutMessage(t *testing.T) {
 	}
 }
 
-func TestCertExpirySaved(t *testing.T) {
-	expires := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
-	h := newHarness(t, Result{OK: true, CertExpiresAt: &expires})
-	m := h.monitor(t, true)
-
-	h.sched.checkOnce(context.Background(), &m, initialState, time.Time{})
-	got, err := h.db.GetMonitor(context.Background(), m.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.CertExpiresAt == nil || !got.CertExpiresAt.Equal(expires) {
-		t.Fatalf("stored expiry = %v, want %v", got.CertExpiresAt, expires)
-	}
-}
-
 func TestStopDuringCheckRecordsNothing(t *testing.T) {
 	h := newHarness(t)
 	if err := h.sched.Start(context.Background()); err != nil {

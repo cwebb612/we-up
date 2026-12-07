@@ -1,6 +1,9 @@
 package api
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -48,5 +51,41 @@ func TestWebhookLifecycle(t *testing.T) {
 	}
 	if rec := a.do("DELETE", path, nil, session(cookie)); rec.Code != 404 {
 		t.Fatalf("delete again: %d, want 404", rec.Code)
+	}
+}
+
+func TestWebhookTest(t *testing.T) {
+	a := newTestAPI(t)
+	cookie := a.setup()
+
+	var got []byte
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, _ = io.ReadAll(r.Body)
+		if strings.HasSuffix(r.URL.Path, "/missing") {
+			http.NotFound(w, r)
+		}
+	}))
+	defer receiver.Close()
+
+	create := func(url string) string {
+		wh := expect[webhookJSON](t, a.do("POST", "/api/v1/webhooks",
+			map[string]any{"name": "hook", "url": url, "active": false}, session(cookie)), 201)
+		return "/api/v1/webhooks/" + itoa(wh.ID) + "/test"
+	}
+
+	// An inactive webhook can be tested, so it can be checked before use.
+	if rec := a.do("POST", create(receiver.URL+"/ok"), nil, session(cookie)); rec.Code != 204 {
+		t.Fatalf("test: %d %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(string(got), `"event":"test"`) {
+		t.Fatalf("receiver got %s", got)
+	}
+
+	rec := a.do("POST", create(receiver.URL+"/missing"), nil, session(cookie))
+	if rec.Code != 502 || errorOf(t, rec) != "webhook answered 404 Not Found: 404 page not found" {
+		t.Fatalf("failing webhook: %d %s", rec.Code, rec.Body)
+	}
+	if rec := a.do("POST", "/api/v1/webhooks/999/test", nil, session(cookie)); rec.Code != 404 {
+		t.Fatalf("missing webhook: %d", rec.Code)
 	}
 }

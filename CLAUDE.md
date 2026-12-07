@@ -1,6 +1,6 @@
 # We Up: notes for agents
 
-We Up is a small, self-hosted uptime monitor (a simplified Uptime Kuma) for one
+We Up is a small, self-hosted uptime monitor for one
 person's home lab. `PLAN.md` is the source of truth for scope and behavior.
 Read sections 1 and 3 before you change behavior.
 
@@ -22,11 +22,12 @@ Read sections 1 and 3 before you change behavior.
 
 | Path | What it holds |
 |---|---|
-| `main.go` | Commands, start-up, and shutdown order (HTTP → checks → database) |
+| `main.go` | Commands, start-up, and shutdown order (HTTP → checks → alerts → database) |
 | `internal/config` | `WEUP_*` environment variables |
 | `internal/db` | Open + migrations + every SQL query, one file per table. Models (`Monitor`, `Heartbeat`, `Status`, ...) live here. `query.go` holds the shared helpers |
 | `internal/db/migrations` | Numbered SQL files. Never edit one that has shipped; add `000N_name.sql` |
-| `internal/check` | Checkers (one file per monitor type), retry state machine, scheduler |
+| `internal/check` | Checkers (one file per monitor type), retry state machine, certificate thresholds, scheduler |
+| `internal/alert` | Webhook payload, queue with 2 workers and retries, HMAC signature. `main.go` passes `Sender.Notify` to the scheduler as `OnEvent` |
 | `internal/api` | HTTP handlers. `server.go` holds the route table with each route's access level; `auth.go` access checks; `session.go` login; `respond.go` shared request and response helpers; one file per resource |
 | `ui/` | Vue 3 + TypeScript app, embedded into the binary by `ui/embed.go` |
 

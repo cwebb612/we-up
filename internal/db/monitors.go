@@ -27,12 +27,15 @@ type Monitor struct {
 	IgnoreTLS     bool   // http only
 	Active        bool
 	CertExpiresAt *time.Time // https only; nil until the first TLS check
+	// CertAlertDays is the last cert.expiring threshold (14, 7, or 1 days)
+	// alerted for this certificate; 0 means none yet.
+	CertAlertDays int
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }
 
 const monitorColumns = `id, name, type, target, interval_s, timeout_s, retries,
-	keyword, ignore_tls, active, cert_expires_at, created_at, updated_at`
+	keyword, ignore_tls, active, cert_expires_at, cert_alert_threshold, created_at, updated_at`
 
 func scanMonitor(row scanner) (Monitor, error) {
 	var (
@@ -40,10 +43,11 @@ func scanMonitor(row scanner) (Monitor, error) {
 		intervalS, timeoutS  int64
 		keyword              sql.NullString
 		certExpires          sql.NullInt64
+		certAlertDays        sql.NullInt64
 		createdAt, updatedAt int64
 	)
 	err := row.Scan(&m.ID, &m.Name, &m.Type, &m.Target, &intervalS, &timeoutS, &m.Retries,
-		&keyword, &m.IgnoreTLS, &m.Active, &certExpires, &createdAt, &updatedAt)
+		&keyword, &m.IgnoreTLS, &m.Active, &certExpires, &certAlertDays, &createdAt, &updatedAt)
 	if err != nil {
 		return Monitor{}, err
 	}
@@ -51,6 +55,7 @@ func scanMonitor(row scanner) (Monitor, error) {
 	m.Timeout = time.Duration(timeoutS) * time.Second
 	m.Keyword = keyword.String
 	m.CertExpiresAt = fromUnixNull(certExpires)
+	m.CertAlertDays = int(certAlertDays.Int64)
 	m.CreatedAt, m.UpdatedAt = fromUnix(createdAt), fromUnix(updatedAt)
 	return m, nil
 }
@@ -99,25 +104,28 @@ func (d *DB) ListActiveMonitors(ctx context.Context) ([]Monitor, error) {
 	return ms, nil
 }
 
-// UpdateMonitor saves every editable field of m (including CertExpiresAt)
-// and returns the stored monitor, or ErrNotFound.
+// UpdateMonitor saves every editable field of m (including the certificate
+// fields) and returns the stored monitor, or ErrNotFound.
 func (d *DB) UpdateMonitor(ctx context.Context, m Monitor) (Monitor, error) {
 	err := d.execOne(ctx, `
 		UPDATE monitor SET name = ?, type = ?, target = ?, interval_s = ?, timeout_s = ?, retries = ?,
-			keyword = ?, ignore_tls = ?, active = ?, cert_expires_at = ?, updated_at = ?
+			keyword = ?, ignore_tls = ?, active = ?, cert_expires_at = ?, cert_alert_threshold = ?, updated_at = ?
 		WHERE id = ?`,
 		m.Name, m.Type, m.Target, seconds(m.Interval), seconds(m.Timeout), m.Retries,
-		nullString(m.Keyword), m.IgnoreTLS, m.Active, unixOrNull(m.CertExpiresAt), now().Unix(), m.ID)
+		nullString(m.Keyword), m.IgnoreTLS, m.Active, unixOrNull(m.CertExpiresAt), nullInt(m.CertAlertDays), now().Unix(), m.ID)
 	if err != nil {
 		return Monitor{}, fmt.Errorf("update monitor %d: %w", m.ID, err)
 	}
 	return d.GetMonitor(ctx, m.ID)
 }
 
-// SetCertExpiry stores the TLS certificate expiry date of an HTTPS monitor.
-func (d *DB) SetCertExpiry(ctx context.Context, monitorID int64, expiresAt time.Time) error {
-	if err := d.execOne(ctx, `UPDATE monitor SET cert_expires_at = ? WHERE id = ?`, expiresAt.Unix(), monitorID); err != nil {
-		return fmt.Errorf("set cert expiry of monitor %d: %w", monitorID, err)
+// SetCert stores an HTTPS monitor's certificate expiry date and the last
+// expiry threshold alerted for it (0 for none).
+func (d *DB) SetCert(ctx context.Context, monitorID int64, expiresAt time.Time, alertDays int) error {
+	err := d.execOne(ctx, `UPDATE monitor SET cert_expires_at = ?, cert_alert_threshold = ? WHERE id = ?`,
+		expiresAt.Unix(), nullInt(alertDays), monitorID)
+	if err != nil {
+		return fmt.Errorf("set certificate of monitor %d: %w", monitorID, err)
 	}
 	return nil
 }

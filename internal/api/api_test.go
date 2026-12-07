@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/cwebb612/we-up/internal/alert"
 	"github.com/cwebb612/we-up/internal/db"
 )
 
@@ -89,7 +90,11 @@ func newTestAPIWithUI(t *testing.T, ui fstest.MapFS) *testAPI {
 	}
 	t.Cleanup(func() { d.Close() })
 	checks := &fakeChecks{latest: map[int64]db.Heartbeat{}}
-	return &testAPI{t: t, h: New(Options{DB: d, Checks: checks, UI: ui, Logger: quiet}), db: d, checks: checks}
+	alerts := alert.New(d, alert.Options{Logger: quiet, UserAgent: "we-up/test"})
+	alerts.Start(context.Background())
+	t.Cleanup(alerts.Stop)
+	h := New(Options{DB: d, Checks: checks, Alerts: alerts, UI: ui, Logger: quiet})
+	return &testAPI{t: t, h: h, db: d, checks: checks}
 }
 
 // auth adds credentials to a request: a session cookie or an API key.

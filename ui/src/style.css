@@ -1,4 +1,4 @@
-/* Colors follow Uptime Kuma (MIT): green up, red down, amber pending. */
+/* Status colors: green up, red down, amber pending. */
 :root {
   --up: #5cdd8b;
   --down: #dc3545;

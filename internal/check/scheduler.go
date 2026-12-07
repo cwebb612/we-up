@@ -16,12 +16,12 @@ import (
 // the dashboard's heartbeat bars.
 const historySize = 100
 
-// Event is a status change that should send an alert.
+// Event is something that should send an alert.
 type Event struct {
 	Kind      EventKind
-	Monitor   db.Monitor
-	Heartbeat db.Heartbeat // the check that caused the change
-	DownSince time.Time    // start of the outage (its first DOWN heartbeat)
+	Monitor   db.Monitor   // as it was at the event, with its certificate fields
+	Heartbeat db.Heartbeat // the check that caused the event
+	DownSince time.Time    // EventDown and EventUp: start of the outage (its first DOWN heartbeat)
 }
 
 // Options configures a Scheduler.
@@ -29,7 +29,7 @@ type Options struct {
 	Logger        *slog.Logger
 	UserAgent     string // sent by HTTP checks, e.g. "we-up/v1.0.0"
 	RetentionDays int    // delete heartbeats older than this; 0 disables cleanup
-	// OnEvent is called for every status change, from the monitor's own
+	// OnEvent is called for every Event, from the monitor's own
 	// goroutine. It must return quickly (queue the work, do not send).
 	OnEvent func(Event)
 	// Checkers replaces the built-in checkers. Tests use it.
@@ -246,7 +246,7 @@ func (s *Scheduler) checkOnce(ctx context.Context, m *db.Monitor, st state, down
 		s.log.Error("save heartbeat", "monitor", m.Name, "err", err)
 	}
 	s.remember(ctx, hb)
-	s.saveCertExpiry(ctx, m, res.CertExpiresAt)
+	s.checkCert(ctx, m, res.CertExpiresAt, hb)
 
 	switch event {
 	case EventDown:
@@ -291,18 +291,6 @@ func (s *Scheduler) remember(ctx context.Context, hb db.Heartbeat) {
 		beats = beats[len(beats)-historySize:]
 	}
 	s.history[hb.MonitorID] = beats
-}
-
-// saveCertExpiry stores a new certificate expiry date when it changed.
-func (s *Scheduler) saveCertExpiry(ctx context.Context, m *db.Monitor, expires *time.Time) {
-	if expires == nil || (m.CertExpiresAt != nil && m.CertExpiresAt.Equal(*expires)) {
-		return
-	}
-	if err := s.db.SetCertExpiry(ctx, m.ID, *expires); err != nil {
-		s.log.Error("save certificate expiry", "monitor", m.Name, "err", err)
-		return
-	}
-	m.CertExpiresAt = expires
 }
 
 // latencyMs rounds a latency to whole milliseconds. It returns nil when the
