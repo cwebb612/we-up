@@ -8,12 +8,9 @@ import (
 	"github.com/cwebb612/we-up/internal/db"
 )
 
-// statsCache keeps each (monitor, window) result for a minute. The
-// dashboard polls every 10 s; this makes SQLite count heartbeats at most
-// once a minute (PLAN.md section 3, "Data retention").
 type statsCache struct {
 	db      *db.DB
-	mu      sync.Mutex
+	mutex   sync.Mutex
 	entries map[statsKey]statsEntry
 }
 
@@ -29,43 +26,42 @@ type statsEntry struct {
 	expires time.Time
 }
 
-func newStatsCache(d *db.DB) *statsCache {
-	return &statsCache{db: d, entries: make(map[statsKey]statsEntry)}
+func newStatsCache(database *db.DB) *statsCache {
+	return &statsCache{db: database, entries: make(map[statsKey]statsEntry)}
 }
 
-// get returns the stats of a monitor for the last `window`.
-func (c *statsCache) get(ctx context.Context, monitorID int64, window time.Duration) (db.Stats, error) {
+func (cache *statsCache) get(ctx context.Context, monitorID int64, window time.Duration) (db.Stats, error) {
 	key := statsKey{monitorID, window}
 	now := time.Now()
 
-	c.mu.Lock()
-	e, ok := c.entries[key]
-	c.mu.Unlock()
-	if ok && now.Before(e.expires) {
-		return e.stats, nil
+	cache.mutex.Lock()
+	entry, ok := cache.entries[key]
+	cache.mutex.Unlock()
+	if ok && now.Before(entry.expires) {
+		return entry.stats, nil
 	}
 
-	st, err := c.db.MonitorStats(ctx, monitorID, now.Add(-window))
+	stats, err := cache.db.MonitorStats(ctx, monitorID, now.Add(-window))
 	if err != nil {
 		return db.Stats{}, err
 	}
+
 	// An empty result is cheap to count again, and caching it would hide a
 	// new monitor's first heartbeats for a minute.
-	if st.Up+st.Down > 0 {
-		c.mu.Lock()
-		c.entries[key] = statsEntry{stats: st, expires: now.Add(statsCacheTTL)}
-		c.mu.Unlock()
+	if stats.Up+stats.Down > 0 {
+		cache.mutex.Lock()
+		cache.entries[key] = statsEntry{stats: stats, expires: now.Add(statsCacheTTL)}
+		cache.mutex.Unlock()
 	}
-	return st, nil
+	return stats, nil
 }
 
-// forget drops a deleted monitor's entries.
-func (c *statsCache) forget(monitorID int64) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for key := range c.entries {
+func (cache *statsCache) forget(monitorID int64) {
+	cache.mutex.Lock()
+	defer cache.mutex.Unlock()
+	for key := range cache.entries {
 		if key.monitorID == monitorID {
-			delete(c.entries, key)
+			delete(cache.entries, key)
 		}
 	}
 }

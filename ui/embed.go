@@ -1,8 +1,3 @@
-// Package ui embeds the built web UI (ui/dist) into the binary.
-//
-// Build the UI with `make ui` before `go build`. Without a build, dist holds
-// only .gitkeep and the server answers UI requests with a short
-// "UI not built" message.
 package ui
 
 import (
@@ -10,14 +5,15 @@ import (
 	"io/fs"
 )
 
+// "all:" keeps dist/.gitkeep, so the build works before the UI is built.
+//
 //go:embed all:dist
 var dist embed.FS
 
-// Dist returns the contents of ui/dist with "dist/" stripped from paths.
 func Dist() fs.FS {
-	sub, err := fs.Sub(dist, "dist")
+	files, err := fs.Sub(dist, "dist")
 	if err != nil {
-		panic(err) // "dist" is a fixed, valid path
+		panic(err)
 	}
-	return sub
+	return files
 }

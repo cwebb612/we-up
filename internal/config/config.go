@@ -1,4 +1,3 @@
-// Package config reads We Up settings from environment variables.
 package config
 
 import (
@@ -9,8 +8,6 @@ import (
 	"strings"
 )
 
-// Config holds the runtime settings. Everything else (monitors, webhooks,
-// API keys) lives in the database.
 type Config struct {
 	Port          int
 	DataDir       string
@@ -18,15 +15,12 @@ type Config struct {
 	LogLevel      slog.Level
 }
 
-// Defaults used when a variable is unset or empty.
 const (
 	DefaultPort          = 3001
 	DefaultDataDir       = "./data"
 	DefaultRetentionDays = 90
 )
 
-// Load builds a Config from getenv (normally os.Getenv). It reports every
-// invalid variable at once, so a bad deploy shows all problems in one run.
 func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{
 		Port:          DefaultPort,
@@ -34,43 +28,42 @@ func Load(getenv func(string) string) (Config, error) {
 		RetentionDays: DefaultRetentionDays,
 		LogLevel:      slog.LevelInfo,
 	}
-	var errs []error
+	var problems []error
 
-	if v := strings.TrimSpace(getenv("WEUP_PORT")); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > 65535 {
-			errs = append(errs, fmt.Errorf("WEUP_PORT: %q is not a port number (1-65535)", v))
+	if value := strings.TrimSpace(getenv("WEUP_PORT")); value != "" {
+		port, err := strconv.Atoi(value)
+		if err != nil || port < 1 || port > 65535 {
+			problems = append(problems, fmt.Errorf("WEUP_PORT: %q is not a port number (1-65535)", value))
 		} else {
-			cfg.Port = n
+			cfg.Port = port
 		}
 	}
 
-	if v := strings.TrimSpace(getenv("WEUP_DATA_DIR")); v != "" {
-		cfg.DataDir = v
+	if value := strings.TrimSpace(getenv("WEUP_DATA_DIR")); value != "" {
+		cfg.DataDir = value
 	}
 
-	if v := strings.TrimSpace(getenv("WEUP_RETENTION_DAYS")); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 {
-			errs = append(errs, fmt.Errorf("WEUP_RETENTION_DAYS: %q is not a whole number of days >= 1", v))
+	if value := strings.TrimSpace(getenv("WEUP_RETENTION_DAYS")); value != "" {
+		days, err := strconv.Atoi(value)
+		if err != nil || days < 1 {
+			problems = append(problems, fmt.Errorf("WEUP_RETENTION_DAYS: %q is not a whole number of days >= 1", value))
 		} else {
-			cfg.RetentionDays = n
+			cfg.RetentionDays = days
 		}
 	}
 
-	if v := strings.TrimSpace(getenv("WEUP_LOG_LEVEL")); v != "" {
-		var lvl slog.Level
-		if err := lvl.UnmarshalText([]byte(v)); err != nil {
-			errs = append(errs, fmt.Errorf("WEUP_LOG_LEVEL: %q is not one of debug, info, warn, error", v))
+	if value := strings.TrimSpace(getenv("WEUP_LOG_LEVEL")); value != "" {
+		var level slog.Level
+		if err := level.UnmarshalText([]byte(value)); err != nil {
+			problems = append(problems, fmt.Errorf("WEUP_LOG_LEVEL: %q is not one of debug, info, warn, error", value))
 		} else {
-			cfg.LogLevel = lvl
+			cfg.LogLevel = level
 		}
 	}
 
-	return cfg, errors.Join(errs...)
+	return cfg, errors.Join(problems...)
 }
 
-// Addr is the listen address for the HTTP server.
-func (c Config) Addr() string {
-	return ":" + strconv.Itoa(c.Port)
+func (cfg Config) Addr() string {
+	return ":" + strconv.Itoa(cfg.Port)
 }

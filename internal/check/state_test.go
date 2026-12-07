@@ -9,14 +9,14 @@ import (
 func TestNext(t *testing.T) {
 	var (
 		up      = initialState
-		pending = func(n int) state { return state{status: db.StatusPending, failCount: n} }
-		down    = func(n int) state { return state{status: db.StatusDown, failCount: n} }
+		pending = func(count int) state { return state{status: db.StatusPending, failCount: count} }
+		down    = func(count int) state { return state{status: db.StatusDown, failCount: count} }
 	)
 
 	cases := []struct {
 		name    string
-		cur     state
-		ok      bool
+		current state
+		passed  bool
 		retries int
 		want    state
 		event   EventKind
@@ -30,23 +30,23 @@ func TestNext(t *testing.T) {
 		{"down fails", down(3), false, 2, down(4), noEvent},
 		{"down passes", down(3), true, 2, up, EventUp},
 	}
-	for _, c := range cases {
-		got, event := next(c.cur, c.ok, c.retries)
-		if got != c.want || event != c.event {
-			t.Errorf("%s: got %+v %v, want %+v %v", c.name, got, event, c.want, c.event)
+	for _, test := range cases {
+		got, event := next(test.current, test.passed, test.retries)
+		if got != test.want || event != test.event {
+			t.Errorf("%s: got %+v %v, want %+v %v", test.name, got, event, test.want, test.event)
 		}
 	}
 }
 
 func TestRetriesTwoMeansDownOnThirdFailure(t *testing.T) {
-	st := initialState
+	current := initialState
 	var events []EventKind
 	for range 3 {
-		var ev EventKind
-		st, ev = next(st, false, 2)
-		events = append(events, ev)
+		var kind EventKind
+		current, kind = next(current, false, 2)
+		events = append(events, kind)
 	}
-	if st.status != db.StatusDown || events[0] != noEvent || events[1] != noEvent || events[2] != EventDown {
-		t.Fatalf("after 3 failures: %+v, events %v", st, events)
+	if current.status != db.StatusDown || events[0] != noEvent || events[1] != noEvent || events[2] != EventDown {
+		t.Fatalf("after 3 failures: %+v, events %v", current, events)
 	}
 }

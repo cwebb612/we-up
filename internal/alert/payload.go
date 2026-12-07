@@ -7,22 +7,19 @@ import (
 	"github.com/cwebb612/we-up/internal/db"
 )
 
-// Payload is the JSON body of every webhook POST (PLAN.md section 6).
-// Fields that do not apply to an event are null.
 type Payload struct {
-	Event         string      `json:"event"` // monitor.down, monitor.up, cert.expiring, or test
+	Event         string      `json:"event"`
 	Time          time.Time   `json:"time"`
-	Monitor       *MonitorRef `json:"monitor"` // null for test
-	Status        *db.Status  `json:"status"`  // null for test
+	Monitor       *MonitorRef `json:"monitor"`
+	Status        *db.Status  `json:"status"`
 	Message       string      `json:"message"`
 	LatencyMs     *int64      `json:"latency_ms"`
-	CertExpiresAt *time.Time  `json:"cert_expires_at"` // HTTPS monitors only
-	DaysLeft      *int        `json:"days_left"`       // HTTPS monitors only
-	DownSince     *time.Time  `json:"down_since"`      // monitor.down and monitor.up
-	DownDurationS *int64      `json:"down_duration_s"` // monitor.up
+	CertExpiresAt *time.Time  `json:"cert_expires_at"`
+	DaysLeft      *int        `json:"days_left"`
+	DownSince     *time.Time  `json:"down_since"`
+	DownDurationS *int64      `json:"down_duration_s"`
 }
 
-// MonitorRef names the monitor an alert is about.
 type MonitorRef struct {
 	ID     int64  `json:"id"`
 	Name   string `json:"name"`
@@ -30,39 +27,35 @@ type MonitorRef struct {
 	Target string `json:"target"`
 }
 
-// payloadFor turns a scheduler event into a webhook payload.
-func payloadFor(e check.Event) Payload {
-	m, hb := e.Monitor, e.Heartbeat
-	p := Payload{
-		Time:          hb.Time,
-		Monitor:       &MonitorRef{ID: m.ID, Name: m.Name, Type: m.Type, Target: m.Target},
-		Status:        &hb.Status,
-		Message:       hb.Message,
-		LatencyMs:     hb.LatencyMs,
-		CertExpiresAt: m.CertExpiresAt,
+func payloadFor(event check.Event) Payload {
+	monitor, heartbeat := event.Monitor, event.Heartbeat
+	payload := Payload{
+		Time:          heartbeat.Time,
+		Monitor:       &MonitorRef{ID: monitor.ID, Name: monitor.Name, Type: monitor.Type, Target: monitor.Target},
+		Status:        &heartbeat.Status,
+		Message:       heartbeat.Message,
+		LatencyMs:     heartbeat.LatencyMs,
+		CertExpiresAt: monitor.CertExpiresAt,
 	}
-	if m.CertExpiresAt != nil {
-		days := check.DaysLeft(*m.CertExpiresAt, hb.Time)
-		p.DaysLeft = &days
+	if monitor.CertExpiresAt != nil {
+		payload.DaysLeft = new(check.DaysLeft(*monitor.CertExpiresAt, heartbeat.Time))
 	}
 
-	switch e.Kind {
+	switch event.Kind {
 	case check.EventDown:
-		p.Event = "monitor.down"
-		p.DownSince = &e.DownSince
+		payload.Event = "monitor.down"
+		payload.DownSince = &event.DownSince
 	case check.EventUp:
-		p.Event = "monitor.up"
-		p.DownSince = &e.DownSince
-		d := int64(hb.Time.Sub(e.DownSince) / time.Second)
-		p.DownDurationS = &d
+		payload.Event = "monitor.up"
+		payload.DownSince = &event.DownSince
+		payload.DownDurationS = new(int64(heartbeat.Time.Sub(event.DownSince) / time.Second))
 	case check.EventCertExpiring:
-		p.Event = "cert.expiring"
-		p.Message = "certificate expires " + m.CertExpiresAt.Format(time.DateOnly)
+		payload.Event = "cert.expiring"
+		payload.Message = "certificate expires " + monitor.CertExpiresAt.Format(time.DateOnly)
 	}
-	return p
+	return payload
 }
 
-// testPayload is what POST /webhooks/{id}/test sends.
 func testPayload(now time.Time) Payload {
 	return Payload{Event: "test", Time: now.UTC().Truncate(time.Second), Message: "Test alert from We Up"}
 }

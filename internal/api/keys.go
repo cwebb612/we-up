@@ -17,69 +17,65 @@ type apiKeyJSON struct {
 	ReadOnly   bool       `json:"read_only"`
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`
-	Key        string     `json:"key,omitempty"` // only in the response that creates the key
+	Key        string     `json:"key,omitempty"`
 }
 
-func toAPIKeyJSON(k db.APIKey) apiKeyJSON {
-	return apiKeyJSON{ID: k.ID, Name: k.Name, Prefix: k.Prefix, ReadOnly: k.ReadOnly,
-		CreatedAt: k.CreatedAt, LastUsedAt: k.LastUsedAt}
+func toAPIKeyJSON(key db.APIKey) apiKeyJSON {
+	return apiKeyJSON{ID: key.ID, Name: key.Name, Prefix: key.Prefix, ReadOnly: key.ReadOnly,
+		CreatedAt: key.CreatedAt, LastUsedAt: key.LastUsedAt}
 }
 
-func (s *server) listAPIKeys(w http.ResponseWriter, r *http.Request) {
-	keys, err := s.db.ListAPIKeys(r.Context())
+func (api *server) listAPIKeys(writer http.ResponseWriter, request *http.Request) {
+	keys, err := api.db.ListAPIKeys(request.Context())
 	if err != nil {
-		s.serverError(w, r, err)
+		api.serverError(writer, request, err)
 		return
 	}
-	writeData(w, http.StatusOK, mapSlice(keys, toAPIKeyJSON))
+	writeData(writer, http.StatusOK, mapSlice(keys, toAPIKeyJSON))
 }
 
-// createAPIKey makes a new key. The full key is in this response only.
-func (s *server) createAPIKey(w http.ResponseWriter, r *http.Request) {
+func (api *server) createAPIKey(writer http.ResponseWriter, request *http.Request) {
 	var in struct {
 		Name     string `json:"name"`
-		ReadOnly *bool  `json:"read_only"` // default true: give scripts the least access
+		ReadOnly *bool  `json:"read_only"`
 	}
-	if !readJSON(w, r, &in) {
+	if !readJSON(writer, request, &in) {
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	if msg := validName(in.Name); msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
+	if message := validName(in.Name); message != "" {
+		writeError(writer, http.StatusBadRequest, message)
 		return
 	}
 
-	full, prefix := newAPIKey()
-	key, err := s.db.CreateAPIKey(r.Context(), db.APIKey{
+	fullKey, prefix := newAPIKey()
+	key, err := api.db.CreateAPIKey(request.Context(), db.APIKey{
 		Name:     in.Name,
 		Prefix:   prefix,
-		KeyHash:  hashToken(full),
+		KeyHash:  hashToken(fullKey),
 		ReadOnly: in.ReadOnly == nil || *in.ReadOnly,
 	})
 	if err != nil {
-		s.serverError(w, r, err)
+		api.serverError(writer, request, err)
 		return
 	}
 	out := toAPIKeyJSON(key)
-	out.Key = full
-	writeData(w, http.StatusCreated, out)
+	out.Key = fullKey
+	writeData(writer, http.StatusCreated, out)
 }
 
-func (s *server) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+func (api *server) deleteAPIKey(writer http.ResponseWriter, request *http.Request) {
+	id, ok := pathID(writer, request)
 	if !ok {
 		return
 	}
-	if err := s.db.DeleteAPIKey(r.Context(), id); err != nil {
-		s.dbError(w, r, err, "api key", id)
+	if err := api.db.DeleteAPIKey(request.Context(), id); err != nil {
+		api.dbError(writer, request, err, "api key", id)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writer.WriteHeader(http.StatusNoContent)
 }
 
-// API keys look like wu_<8 hex chars>_<43 base64url chars>. The prefix is
-// public (shown in the UI, used for lookup); only a hash of the whole key
-// is stored.
 const (
 	apiKeyStart     = "wu_"
 	apiKeyPrefixLen = 8

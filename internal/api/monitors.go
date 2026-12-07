@@ -13,8 +13,6 @@ import (
 	"github.com/cwebb612/we-up/internal/db"
 )
 
-// monitorJSON is a monitor as the API shows it: its settings plus its
-// current state from the newest heartbeat.
 type monitorJSON struct {
 	ID            int64      `json:"id"`
 	Name          string     `json:"name"`
@@ -30,48 +28,43 @@ type monitorJSON struct {
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
 
-	Status      string     `json:"status"` // up, down, pending, or paused
+	Status      string     `json:"status"`
 	LastCheckAt *time.Time `json:"last_check_at"`
 	LatencyMs   *int64     `json:"latency_ms"`
 	Message     string     `json:"message"`
 	Uptime24h   *float64   `json:"uptime_24h"`
 }
 
-// toMonitorJSON combines m with its newest heartbeat (from latest, the
-// scheduler's map) and its 24 h uptime.
-func (s *server) toMonitorJSON(ctx context.Context, m db.Monitor, latest map[int64]db.Heartbeat) (monitorJSON, error) {
-	stats, err := s.stats.get(ctx, m.ID, 24*time.Hour)
+func (api *server) toMonitorJSON(ctx context.Context, monitor db.Monitor, latest map[int64]db.Heartbeat) (monitorJSON, error) {
+	stats, err := api.stats.get(ctx, monitor.ID, 24*time.Hour)
 	if err != nil {
 		return monitorJSON{}, err
 	}
-	hb := latestOf(latest, m.ID)
+	heartbeat := latestOf(latest, monitor.ID)
 	out := monitorJSON{
-		ID: m.ID, Name: m.Name, Type: m.Type, Target: m.Target,
-		IntervalS: int64(m.Interval / time.Second), TimeoutS: int64(m.Timeout / time.Second),
-		Retries: m.Retries, Keyword: m.Keyword, IgnoreTLS: m.IgnoreTLS, Active: m.Active,
-		CertExpiresAt: m.CertExpiresAt, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
-		Status:    statusOf(m, hb),
+		ID: monitor.ID, Name: monitor.Name, Type: monitor.Type, Target: monitor.Target,
+		IntervalS: int64(monitor.Interval / time.Second), TimeoutS: int64(monitor.Timeout / time.Second),
+		Retries: monitor.Retries, Keyword: monitor.Keyword, IgnoreTLS: monitor.IgnoreTLS, Active: monitor.Active,
+		CertExpiresAt: monitor.CertExpiresAt, CreatedAt: monitor.CreatedAt, UpdatedAt: monitor.UpdatedAt,
+		Status:    statusOf(monitor, heartbeat),
 		Uptime24h: stats.Uptime(),
 	}
-	if hb != nil {
-		out.LastCheckAt, out.LatencyMs, out.Message = &hb.Time, hb.LatencyMs, hb.Message
+	if heartbeat != nil {
+		out.LastCheckAt, out.LatencyMs, out.Message = &heartbeat.Time, heartbeat.LatencyMs, heartbeat.Message
 	}
 	return out, nil
 }
 
-// latestOf returns a monitor's newest heartbeat, or nil before its first check.
 func latestOf(latest map[int64]db.Heartbeat, monitorID int64) *db.Heartbeat {
-	if hb, ok := latest[monitorID]; ok {
-		return &hb
+	if heartbeat, ok := latest[monitorID]; ok {
+		return &heartbeat
 	}
 	return nil
 }
 
-// statusOf is a monitor's status for the API. A monitor with no checks yet
-// counts as pending.
-func statusOf(m db.Monitor, latest *db.Heartbeat) string {
+func statusOf(monitor db.Monitor, latest *db.Heartbeat) string {
 	switch {
-	case !m.Active:
+	case !monitor.Active:
 		return "paused"
 	case latest == nil:
 		return db.StatusPending.String()
@@ -80,8 +73,6 @@ func statusOf(m db.Monitor, latest *db.Heartbeat) string {
 	}
 }
 
-// monitorInput is the body of POST and PATCH. A nil field is "not given":
-// POST uses the default, PATCH keeps the current value.
 type monitorInput struct {
 	Name      *string `json:"name"`
 	Type      *string `json:"type"`
@@ -94,40 +85,37 @@ type monitorInput struct {
 	Active    *bool   `json:"active"`
 }
 
-func (in monitorInput) applyTo(m *db.Monitor) {
-	setTrimmed(&m.Name, in.Name)
-	setTrimmed(&m.Type, in.Type)
-	setTrimmed(&m.Target, in.Target)
-	set(&m.Keyword, in.Keyword)
-	set(&m.IgnoreTLS, in.IgnoreTLS)
-	set(&m.Active, in.Active)
-	set(&m.Retries, in.Retries)
+func (in monitorInput) applyTo(monitor *db.Monitor) {
+	setTrimmed(&monitor.Name, in.Name)
+	setTrimmed(&monitor.Type, in.Type)
+	setTrimmed(&monitor.Target, in.Target)
+	set(&monitor.Keyword, in.Keyword)
+	set(&monitor.IgnoreTLS, in.IgnoreTLS)
+	set(&monitor.Active, in.Active)
+	set(&monitor.Retries, in.Retries)
 	if in.IntervalS != nil {
-		m.Interval = time.Duration(*in.IntervalS) * time.Second
+		monitor.Interval = time.Duration(*in.IntervalS) * time.Second
 	}
 	if in.TimeoutS != nil {
-		m.Timeout = time.Duration(*in.TimeoutS) * time.Second
+		monitor.Timeout = time.Duration(*in.TimeoutS) * time.Second
 	}
-	if m.Type != db.TypeHTTP { // these apply only to HTTP checks
-		m.Keyword, m.IgnoreTLS = "", false
-	}
-}
-
-// set copies *src into *dst when src is not nil (the field was given).
-func set[T any](dst, src *T) {
-	if src != nil {
-		*dst = *src
+	if monitor.Type != db.TypeHTTP {
+		monitor.Keyword, monitor.IgnoreTLS = "", false
 	}
 }
 
-// setTrimmed is set for strings, without surrounding spaces.
-func setTrimmed(dst, src *string) {
-	if src != nil {
-		*dst = strings.TrimSpace(*src)
+func set[T any](target, value *T) {
+	if value != nil {
+		*target = *value
 	}
 }
 
-// validName returns an error message unless name is 1 to 100 characters.
+func setTrimmed(target, value *string) {
+	if value != nil {
+		*target = strings.TrimSpace(*value)
+	}
+}
+
 func validName(name string) string {
 	if name == "" || utf8.RuneCountInString(name) > 100 {
 		return "name: must be 1 to 100 characters"
@@ -135,162 +123,155 @@ func validName(name string) string {
 	return ""
 }
 
-// isHTTPURL reports whether s is an absolute http:// or https:// URL.
-func isHTTPURL(s string) bool {
-	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+func isHTTPURL(address string) bool {
+	parsed, err := url.Parse(address)
+	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != ""
 }
 
-// validateMonitor returns a message for the first invalid field, or "".
-func validateMonitor(m db.Monitor) string {
-	if msg := validName(m.Name); msg != "" {
-		return msg
+func validateMonitor(monitor db.Monitor) string {
+	if message := validName(monitor.Name); message != "" {
+		return message
 	}
 	switch {
-	case m.Type != db.TypeHTTP && m.Type != db.TypeTCP && m.Type != db.TypePing:
+	case monitor.Type != db.TypeHTTP && monitor.Type != db.TypeTCP && monitor.Type != db.TypePing:
 		return `type: must be "http", "tcp", or "ping"`
-	case m.Interval < 10*time.Second || m.Interval > 24*time.Hour:
+	case monitor.Interval < 10*time.Second || monitor.Interval > 24*time.Hour:
 		return "interval_s: must be from 10 to 86400"
-	case m.Timeout < time.Second || m.Timeout >= m.Interval:
+	case monitor.Timeout < time.Second || monitor.Timeout >= monitor.Interval:
 		return "timeout_s: must be at least 1 and less than interval_s"
-	case m.Retries < 0 || m.Retries > 10:
+	case monitor.Retries < 0 || monitor.Retries > 10:
 		return "retries: must be from 0 to 10"
-	case m.Type == db.TypeHTTP && !isHTTPURL(m.Target):
+	case monitor.Type == db.TypeHTTP && !isHTTPURL(monitor.Target):
 		return "target: must be an http:// or https:// URL"
-	case m.Type == db.TypeTCP && !isHostPort(m.Target):
+	case monitor.Type == db.TypeTCP && !isHostPort(monitor.Target):
 		return "target: must be host:port, for example nas.lan:22"
-	case m.Type == db.TypePing && !isHost(m.Target):
+	case monitor.Type == db.TypePing && !isHost(monitor.Target):
 		return "target: must be a host name or IP address, for example nas.lan"
 	}
 	return ""
 }
 
-func isHostPort(s string) bool {
-	host, port, err := net.SplitHostPort(s)
-	n, portErr := strconv.Atoi(port)
-	return err == nil && host != "" && portErr == nil && n >= 1 && n <= 65535
+func isHostPort(address string) bool {
+	host, port, err := net.SplitHostPort(address)
+	portNumber, portErr := strconv.Atoi(port)
+	return err == nil && host != "" && portErr == nil && portNumber >= 1 && portNumber <= 65535
 }
 
-// isHost accepts a host name or an IP address (IPv6 without brackets).
-func isHost(s string) bool {
-	if net.ParseIP(s) != nil {
+func isHost(host string) bool {
+	if net.ParseIP(host) != nil {
 		return true
 	}
-	return s != "" && !strings.ContainsAny(s, ":/ \t")
+	return host != "" && !strings.ContainsAny(host, ":/ \t")
 }
 
-func (s *server) listMonitors(w http.ResponseWriter, r *http.Request) {
-	monitors, err := s.db.ListMonitors(r.Context())
+func (api *server) listMonitors(writer http.ResponseWriter, request *http.Request) {
+	monitors, err := api.db.ListMonitors(request.Context())
 	if err != nil {
-		s.serverError(w, r, err)
+		api.serverError(writer, request, err)
 		return
 	}
-	latest := s.checks.Latest()
+	latest := api.checks.Latest()
 	out := make([]monitorJSON, 0, len(monitors))
-	for _, m := range monitors {
-		v, err := s.toMonitorJSON(r.Context(), m, latest)
+	for _, stored := range monitors {
+		monitor, err := api.toMonitorJSON(request.Context(), stored, latest)
 		if err != nil {
-			s.serverError(w, r, err)
+			api.serverError(writer, request, err)
 			return
 		}
-		out = append(out, v)
+		out = append(out, monitor)
 	}
-	writeData(w, http.StatusOK, out)
+	writeData(writer, http.StatusOK, out)
 }
 
-func (s *server) getMonitor(w http.ResponseWriter, r *http.Request) {
-	if m, ok := s.loadMonitor(w, r); ok {
-		s.writeMonitor(w, r, http.StatusOK, m)
+func (api *server) getMonitor(writer http.ResponseWriter, request *http.Request) {
+	if monitor, ok := api.loadMonitor(writer, request); ok {
+		api.writeMonitor(writer, request, http.StatusOK, monitor)
 	}
 }
 
-func (s *server) createMonitor(w http.ResponseWriter, r *http.Request) {
+func (api *server) createMonitor(writer http.ResponseWriter, request *http.Request) {
 	var in monitorInput
-	if !readJSON(w, r, &in) {
+	if !readJSON(writer, request, &in) {
 		return
 	}
-	m := db.Monitor{Interval: time.Minute, Timeout: 10 * time.Second, Retries: 2, Active: true}
-	in.applyTo(&m)
-	if msg := validateMonitor(m); msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
+	monitor := db.Monitor{Interval: time.Minute, Timeout: 10 * time.Second, Retries: 2, Active: true}
+	in.applyTo(&monitor)
+	if message := validateMonitor(monitor); message != "" {
+		writeError(writer, http.StatusBadRequest, message)
 		return
 	}
 
-	m, err := s.db.CreateMonitor(r.Context(), m)
+	monitor, err := api.db.CreateMonitor(request.Context(), monitor)
 	if err != nil {
-		s.serverError(w, r, err)
+		api.serverError(writer, request, err)
 		return
 	}
-	s.startChecks(w, r, http.StatusCreated, m)
+	api.startChecks(writer, request, http.StatusCreated, monitor)
 }
 
-func (s *server) updateMonitor(w http.ResponseWriter, r *http.Request) {
-	m, ok := s.loadMonitor(w, r)
+func (api *server) updateMonitor(writer http.ResponseWriter, request *http.Request) {
+	monitor, ok := api.loadMonitor(writer, request)
 	if !ok {
 		return
 	}
 	var in monitorInput
-	if !readJSON(w, r, &in) {
+	if !readJSON(writer, request, &in) {
 		return
 	}
-	in.applyTo(&m)
-	if msg := validateMonitor(m); msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
+	in.applyTo(&monitor)
+	if message := validateMonitor(monitor); message != "" {
+		writeError(writer, http.StatusBadRequest, message)
 		return
 	}
 
-	m, err := s.db.UpdateMonitor(r.Context(), m)
+	updated, err := api.db.UpdateMonitor(request.Context(), monitor)
 	if err != nil {
-		s.dbError(w, r, err, "monitor", m.ID)
+		api.dbError(writer, request, err, "monitor", monitor.ID)
 		return
 	}
-	s.startChecks(w, r, http.StatusOK, m)
+	api.startChecks(writer, request, http.StatusOK, updated)
 }
 
-// startChecks tells the scheduler about a created or changed monitor and
-// answers with the monitor.
-func (s *server) startChecks(w http.ResponseWriter, r *http.Request, status int, m db.Monitor) {
-	if err := s.checks.Set(m); err != nil {
-		s.serverError(w, r, err)
+func (api *server) startChecks(writer http.ResponseWriter, request *http.Request, status int, monitor db.Monitor) {
+	if err := api.checks.Set(monitor); err != nil {
+		api.serverError(writer, request, err)
 		return
 	}
-	s.writeMonitor(w, r, status, m)
+	api.writeMonitor(writer, request, status, monitor)
 }
 
-func (s *server) deleteMonitor(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+func (api *server) deleteMonitor(writer http.ResponseWriter, request *http.Request) {
+	id, ok := pathID(writer, request)
 	if !ok {
 		return
 	}
-	if err := s.db.DeleteMonitor(r.Context(), id); err != nil {
-		s.dbError(w, r, err, "monitor", id)
+	if err := api.db.DeleteMonitor(request.Context(), id); err != nil {
+		api.dbError(writer, request, err, "monitor", id)
 		return
 	}
-	s.checks.Remove(id)
-	s.stats.forget(id)
-	w.WriteHeader(http.StatusNoContent)
+	api.checks.Remove(id)
+	api.stats.forget(id)
+	writer.WriteHeader(http.StatusNoContent)
 }
 
-// loadMonitor reads the monitor named by {id}. On failure it writes the
-// error response and returns false.
-func (s *server) loadMonitor(w http.ResponseWriter, r *http.Request) (db.Monitor, bool) {
-	id, ok := pathID(w, r)
+func (api *server) loadMonitor(writer http.ResponseWriter, request *http.Request) (db.Monitor, bool) {
+	id, ok := pathID(writer, request)
 	if !ok {
 		return db.Monitor{}, false
 	}
-	m, err := s.db.GetMonitor(r.Context(), id)
+	monitor, err := api.db.GetMonitor(request.Context(), id)
 	if err != nil {
-		s.dbError(w, r, err, "monitor", id)
+		api.dbError(writer, request, err, "monitor", id)
 		return db.Monitor{}, false
 	}
-	return m, true
+	return monitor, true
 }
 
-func (s *server) writeMonitor(w http.ResponseWriter, r *http.Request, status int, m db.Monitor) {
-	v, err := s.toMonitorJSON(r.Context(), m, s.checks.Latest())
+func (api *server) writeMonitor(writer http.ResponseWriter, request *http.Request, status int, stored db.Monitor) {
+	monitor, err := api.toMonitorJSON(request.Context(), stored, api.checks.Latest())
 	if err != nil {
-		s.serverError(w, r, err)
+		api.serverError(writer, request, err)
 		return
 	}
-	writeData(w, status, v)
+	writeData(writer, status, monitor)
 }

@@ -8,13 +8,12 @@ import (
 	"github.com/cwebb612/we-up/internal/db"
 )
 
-// tcpChecker passes when a TCP connection to host:port opens.
 type tcpChecker struct{}
 
-func (tcpChecker) Check(ctx context.Context, m db.Monitor) Result {
+func (tcpChecker) Check(ctx context.Context, monitor db.Monitor) Result {
 	var dialer net.Dialer
 	start := time.Now()
-	conn, err := dialer.DialContext(ctx, "tcp", m.Target)
+	conn, err := dialer.DialContext(ctx, "tcp", monitor.Target)
 	if err != nil {
 		return Result{Message: err.Error()}
 	}

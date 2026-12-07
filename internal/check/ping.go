@@ -15,26 +15,21 @@ import (
 const (
 	pingCount    = 3
 	pingInterval = 200 * time.Millisecond
-	// pingWait is how long to wait for replies. It is shorter than the
-	// default timeout, so a host that does not answer reports "no reply"
-	// instead of a timeout.
-	pingWait = pingCount*pingInterval + 2*time.Second
+	pingWait     = pingCount*pingInterval + 2*time.Second
 )
 
-// pingChecker sends 3 ICMP echo requests and passes when at least one reply
-// arrives. It uses unprivileged ("UDP") ICMP sockets, so it needs no root.
-// On Linux the process's group must be inside net.ipv4.ping_group_range.
 type pingChecker struct{}
 
-func (pingChecker) Check(ctx context.Context, m db.Monitor) Result {
-	// Resolve here with ctx, so a slow DNS server counts against the timeout.
-	ip, err := resolveIP(ctx, m.Target)
+func (pingChecker) Check(ctx context.Context, monitor db.Monitor) Result {
+	ip, err := resolveIP(ctx, monitor.Target)
 	if err != nil {
 		return Result{Message: err.Error()}
 	}
 
 	pinger := probing.New("")
 	pinger.SetIPAddr(ip)
+	// Unprivileged UDP ping: no root needed, but Linux must allow it
+	// (net.ipv4.ping_group_range, set in docker-compose.yml).
 	pinger.SetPrivileged(false)
 	pinger.SetLogger(probing.NoopLogger{})
 	pinger.Count = pingCount
@@ -59,15 +54,14 @@ func (pingChecker) Check(ctx context.Context, m db.Monitor) Result {
 	}
 }
 
-// resolveIP looks up host and prefers an IPv4 address.
 func resolveIP(ctx context.Context, host string) (*net.IPAddr, error) {
 	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil {
 		return nil, err
 	}
-	for _, a := range addrs {
-		if a.IP.To4() != nil {
-			return &a, nil
+	for _, addr := range addrs {
+		if addr.IP.To4() != nil {
+			return &addr, nil
 		}
 	}
 	if len(addrs) == 0 {

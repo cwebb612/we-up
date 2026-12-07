@@ -7,12 +7,11 @@ import (
 	"time"
 )
 
-// APIKey is a key for scripts. Only a hash of the full key is stored.
 type APIKey struct {
 	ID         int64
 	Name       string
-	Prefix     string // public part of the key, shown in the UI and used for lookup
-	KeyHash    string // SHA-256 of the full key
+	Prefix     string
+	KeyHash    string
 	ReadOnly   bool
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
@@ -22,64 +21,61 @@ const apiKeyColumns = `id, name, prefix, key_hash, read_only, created_at, last_u
 
 func scanAPIKey(row scanner) (APIKey, error) {
 	var (
-		k        APIKey
+		key      APIKey
 		created  int64
 		lastUsed sql.NullInt64
 	)
-	if err := row.Scan(&k.ID, &k.Name, &k.Prefix, &k.KeyHash, &k.ReadOnly, &created, &lastUsed); err != nil {
+	if err := row.Scan(&key.ID, &key.Name, &key.Prefix, &key.KeyHash, &key.ReadOnly, &created, &lastUsed); err != nil {
 		return APIKey{}, err
 	}
-	k.CreatedAt = fromUnix(created)
-	k.LastUsedAt = fromUnixNull(lastUsed)
-	return k, nil
+	key.CreatedAt = fromUnix(created)
+	key.LastUsedAt = fromUnixNull(lastUsed)
+	return key, nil
 }
 
-// CreateAPIKey stores k and returns it with ID and CreatedAt set.
-func (d *DB) CreateAPIKey(ctx context.Context, k APIKey) (APIKey, error) {
-	k.CreatedAt = now()
-	id, err := d.insert(ctx, `INSERT INTO api_key (name, prefix, key_hash, read_only, created_at) VALUES (?, ?, ?, ?, ?)`,
-		k.Name, k.Prefix, k.KeyHash, k.ReadOnly, k.CreatedAt.Unix())
+func (database *DB) CreateAPIKey(ctx context.Context, key APIKey) (APIKey, error) {
+	key.CreatedAt = now()
+	id, err := database.insert(ctx, `INSERT INTO api_key (name, prefix, key_hash, read_only, created_at) VALUES (?, ?, ?, ?, ?)`,
+		key.Name, key.Prefix, key.KeyHash, key.ReadOnly, key.CreatedAt.Unix())
 	if err != nil {
 		return APIKey{}, fmt.Errorf("create api key: %w", err)
 	}
-	k.ID = id
-	return k, nil
+	key.ID = id
+	return key, nil
 }
 
-// ListAPIKeys returns every API key, newest first.
-func (d *DB) ListAPIKeys(ctx context.Context) ([]APIKey, error) {
-	keys, err := queryRows(ctx, d, scanAPIKey, `SELECT `+apiKeyColumns+` FROM api_key ORDER BY id DESC`)
+func (database *DB) ListAPIKeys(ctx context.Context) ([]APIKey, error) {
+	keys, err := queryRows(ctx, database, scanAPIKey, `SELECT `+apiKeyColumns+` FROM api_key ORDER BY id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list api keys: %w", err)
 	}
 	return keys, nil
 }
 
-// APIKeyByPrefix returns the key with the given prefix, or ErrNotFound.
-func (d *DB) APIKeyByPrefix(ctx context.Context, prefix string) (APIKey, error) {
-	k, err := queryRow(ctx, d, scanAPIKey, `SELECT `+apiKeyColumns+` FROM api_key WHERE prefix = ?`, prefix)
+func (database *DB) APIKeyByPrefix(ctx context.Context, prefix string) (APIKey, error) {
+	key, err := queryRow(ctx, database, scanAPIKey, `SELECT `+apiKeyColumns+` FROM api_key WHERE prefix = ?`, prefix)
 	if err != nil {
 		return APIKey{}, fmt.Errorf("get api key: %w", err)
 	}
-	return k, nil
+	return key, nil
 }
 
-// TouchAPIKey records that a key was used. To avoid a write on every
-// request, it only writes when the stored time is more than a minute old.
-func (d *DB) TouchAPIKey(ctx context.Context, id int64) error {
-	t := now().Unix()
-	_, err := d.ExecContext(ctx, `
+const lastUsedPrecision = time.Minute
+
+func (database *DB) TouchAPIKey(ctx context.Context, id int64) error {
+	usedAt := now()
+	_, err := database.ExecContext(ctx, `
 		UPDATE api_key SET last_used_at = ?
-		WHERE id = ? AND (last_used_at IS NULL OR last_used_at < ?)`, t, id, t-60)
+		WHERE id = ? AND (last_used_at IS NULL OR last_used_at < ?)`,
+		usedAt.Unix(), id, usedAt.Add(-lastUsedPrecision).Unix())
 	if err != nil {
 		return fmt.Errorf("touch api key %d: %w", id, err)
 	}
 	return nil
 }
 
-// DeleteAPIKey revokes a key. It returns ErrNotFound if there was none.
-func (d *DB) DeleteAPIKey(ctx context.Context, id int64) error {
-	if err := d.execOne(ctx, `DELETE FROM api_key WHERE id = ?`, id); err != nil {
+func (database *DB) DeleteAPIKey(ctx context.Context, id int64) error {
+	if err := database.execOne(ctx, `DELETE FROM api_key WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("delete api key %d: %w", id, err)
 	}
 	return nil

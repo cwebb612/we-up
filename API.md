@@ -103,6 +103,7 @@ The web UI uses a session cookie (`weup_session`, `HttpOnly`, `SameSite=Strict`,
 | DELETE | `/monitors/{id}` | write | Delete the monitor and all its heartbeats |
 | GET | `/monitors/{id}/heartbeats` | read | Stored check results, oldest first: the newest `?limit=` in `?since=`…`?until=` |
 | GET | `/monitors/{id}/stats` | read | Uptime and average latency for 24 h, 7 d, 30 d, 90 d |
+| GET | `/monitors/{id}/latency` | read | Average latency of UP checks over `?window=` (`24h` default, `7d`, `30d`, `90d`) in up to 144 equal buckets, oldest first: `[{"time": "...", "latency_ms": 12}]`. Empty buckets are left out |
 | GET | `/monitors/{id}/outages` | read | DOWN periods, newest first: those that started at or after `?since=`. `?limit=` |
 | GET | `/heartbeats/recent` | read | The last 100 results of every monitor, from memory. `?since=` returns only newer ones |
 | GET | `/summary` | read | Monitor counts by status |
