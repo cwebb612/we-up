@@ -233,19 +233,15 @@ func (s *server) updateMonitor(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	old := m
 	in.applyTo(&m)
 	if msg := validateMonitor(m); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	if m.Type != old.Type || m.Target != old.Target {
-		m.CertExpiresAt, m.CertAlertDays = nil, 0 // they belonged to the old target
-	}
 
 	m, err := s.db.UpdateMonitor(r.Context(), m)
 	if err != nil {
-		s.dbError(w, r, err, "monitor", old.ID)
+		s.dbError(w, r, err, "monitor", m.ID)
 		return
 	}
 	s.startChecks(w, r, http.StatusOK, m)
