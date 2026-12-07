@@ -13,6 +13,9 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    // Keep dist/.gitkeep: Go's //go:embed fails on an empty folder. The
+    // npm build script removes old output before Vite writes the new one.
+    emptyOutDir: false,
     assetsDir: 'assets',
     target: 'es2022',
     sourcemap: false,

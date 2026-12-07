@@ -79,7 +79,7 @@ Go dependencies in total: `modernc.org/sqlite`, `pro-bing`, `x/crypto`. Nothing 
    - **HTTP(s):** `GET` the URL with `User-Agent: we-up/<version>`. Follow up to 5 redirects. UP if the status is 200–399
      and, when a keyword is set, the body (first 1 MB) contains it.
    - **TCP:** UP if a TCP connection to `host:port` opens.
-   - **Ping:** UP if 1 of 3 ICMP echo packets returns. Latency = average RTT.
+   - **Ping:** UP if 1 of 3 ICMP echo packets returns within ~2.6 s. Latency = average RTT.
 4. **Retries** (default **2**, same meaning as Uptime Kuma): after a failure, the
    monitor is PENDING for up to `retries` more failed checks. The next failure
    makes it DOWN. With the default, a monitor is DOWN after 3 failures in a row
@@ -100,8 +100,8 @@ Go dependencies in total: `modernc.org/sqlite`, `pro-bing`, `x/crypto`. Nothing 
 8. The scheduler keeps the **last 100 heartbeats of each monitor in memory**
    (a ring buffer, ~1 MB for 200 monitors). The dashboard heartbeat bars read
    from this buffer, not from SQLite.
-9. Each heartbeat is one `INSERT` on the single writer connection.
-   200 monitors at 60 s is ~3 writes/s, so no batching is needed.
+9. Each heartbeat is one `INSERT`. 200 monitors at 60 s is ~3 writes/s,
+   so no batching is needed.
 
 ### Alerts
 
@@ -130,7 +130,8 @@ Go dependencies in total: `modernc.org/sqlite`, `pro-bing`, `x/crypto`. Nothing 
 ### Data retention
 
 - Heartbeats are kept **90 days** (`WEUP_RETENTION_DAYS`), then deleted by a
-  nightly job (in batches), followed by `PRAGMA incremental_vacuum`.
+  job that runs at start-up and then every 24 h (in batches, one monitor at a time),
+  followed by `PRAGMA incremental_vacuum`.
 - Uptime and latency numbers are computed from raw heartbeats with an index on
   `(monitor_id, time)`. At 200 monitors × 60 s × 90 days ≈ 26 M rows. No aggregate tables.
 - **Uptime % = UP beats ÷ (UP + DOWN beats).** PENDING beats are not counted,
@@ -149,7 +150,9 @@ Go dependencies in total: `modernc.org/sqlite`, `pro-bing`, `x/crypto`. Nothing 
 
 PRAGMAs on open: `journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON`,
 `busy_timeout=5000`. `auto_vacuum=INCREMENTAL` is set when the DB is created.
-One connection does all writes; reads use a pool of 4.
+One pool of up to 4 connections. `BEGIN IMMEDIATE` plus `busy_timeout` makes the
+rare overlapping write wait instead of fail. All pending migrations run in one
+transaction.
 
 ```sql
 CREATE TABLE user (
@@ -292,7 +295,6 @@ One `POST` with `Content-Type: application/json`. Events: `monitor.down`,
   "time": "2026-12-07T16:00:00Z",
   "monitor": { "id": 3, "name": "NAS", "type": "http", "target": "https://nas.lan" },
   "status": "down",
-  "previous_status": "up",
   "message": "dial tcp 10.0.0.5:443: connect: connection refused",
   "latency_ms": null,
   "cert_expires_at": null,

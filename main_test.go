@@ -45,7 +45,7 @@ func TestServeStartsAndStopsCleanly(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if err := healthcheck(cfg); err == nil {
+		if err := healthcheck(cfg.Port); err == nil {
 			break
 		} else if time.Now().After(deadline) {
 			cancel()
@@ -87,7 +87,13 @@ func TestRunCommands(t *testing.T) {
 	noEnv := func(string) string { return "" }
 
 	var out bytes.Buffer
-	if err := run([]string{"version"}, noEnv, &out, io.Discard); err != nil {
+	badLevel := func(k string) string {
+		if k == "WEUP_LOG_LEVEL" {
+			return "loud"
+		}
+		return ""
+	}
+	if err := run([]string{"version"}, badLevel, &out, io.Discard); err != nil { // needs no config
 		t.Fatalf("version: %v", err)
 	}
 	if !strings.HasPrefix(out.String(), "we-up ") {

@@ -10,7 +10,8 @@ GOBUILD := CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)'
 help: ## Show this list
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
 
-build: ui build-go ## Build the UI, then bin/we-up for this machine
+build: ui ## Build the UI, then bin/we-up for this machine
+	$(MAKE) build-go
 
 build-go: ## Build bin/we-up only (embeds whatever is in ui/dist)
 	$(GOBUILD) -o bin/we-up .
