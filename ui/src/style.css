@@ -1,0 +1,80 @@
+/* Colors follow Uptime Kuma (MIT): green up, red down, amber pending. */
+:root {
+  --up: #5cdd8b;
+  --down: #dc3545;
+  --pending: #f8a306;
+  --paused: #808080;
+
+  --bg: #f4f6f8;
+  --bg-raised: #ffffff;
+  --border: #e2e6ea;
+  --text: #212529;
+  --text-muted: #6c757d;
+  --link: #1f9e5a;
+
+  --radius: 10px;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --bg-raised: #161b22;
+    --border: #262c36;
+    --text: #e6edf3;
+    --text-muted: #8b949e;
+    --link: #5cdd8b;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: 1.4rem;
+}
+
+a {
+  color: var(--link);
+}
+
+.container {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 20px;
+}
+
+.card {
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--paused);
+}
+.dot.up { background: var(--up); }
+.dot.down { background: var(--down); }
+.dot.pending { background: var(--pending); }

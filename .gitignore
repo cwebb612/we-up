@@ -1,8 +1,9 @@
 # Build output
 /bin/
 /dist/
-web/dist/
-web/node_modules/
+ui/dist/*
+!ui/dist/.gitkeep
+ui/node_modules/
 
 # Runtime data
 /data/

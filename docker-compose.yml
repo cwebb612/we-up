@@ -1,0 +1,21 @@
+services:
+  we-up:
+    build: .
+    image: we-up:latest
+    container_name: we-up
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      WEUP_RETENTION_DAYS: "90"
+      WEUP_LOG_LEVEL: info
+    volumes:
+      # A named volume works with no setup. To use a host folder instead,
+      # replace this with "./data:/data" and run: sudo chown 65532:65532 ./data
+      - we-up-data:/data
+    sysctls:
+      # Lets the non-root process send ping (ICMP) packets.
+      net.ipv4.ping_group_range: "0 2147483647"
+
+volumes:
+  we-up-data:

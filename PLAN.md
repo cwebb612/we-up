@@ -57,7 +57,7 @@ everywhere that limit allows.
 | Ping | `prometheus-community/pro-bing` | Unprivileged ICMP |
 | Passwords | `golang.org/x/crypto/bcrypt` | Same as Uptime Kuma |
 | Logging | `log/slog` | Stdlib |
-| Frontend | **Vue 3 + Vite**, plain CSS | Small. Layout and heartbeat bar copied from Uptime Kuma's look |
+| Frontend | **Vue 3 + Vite + TypeScript**, plain CSS | Small. Layout and heartbeat bar copied from Uptime Kuma's look |
 | Chart | `uPlot` (~45 KB) | Much smaller than Chart.js; one latency chart is all we need |
 | UI routing | `vue-router` | Five screens |
 | Live updates | UI polls the API every 10 s | No event bus, no SSE, no WebSocket |
@@ -360,16 +360,23 @@ through the UI or API.
       build: .
       restart: unless-stopped
       ports: ["3001:3001"]
-      volumes: ["./data:/data"]
+      volumes: ["we-up-data:/data"]                # named volume, writable by the non-root user
       sysctls:
         net.ipv4.ping_group_range: "0 2147483647"   # unprivileged ping
+  volumes:
+    we-up-data:
   ```
+
+  The image runs as uid 65532. To use a host folder instead of the named
+  volume, mount `./data:/data` and run `sudo chown 65532:65532 ./data`.
 
 - Dockerfile: Node stage builds the UI, Go stage builds the binary,
   final image `gcr.io/distroless/static`. Target < 20 MB.
 - Build for the rack's CPU with `make build-arm64` or `make build-amd64`.
-- Backup: stop the container and copy `data/we-up.db`, or run
-  `sqlite3 data/we-up.db ".backup backup.db"` while it runs.
+- Docker `HEALTHCHECK` runs `/we-up healthcheck`, which calls the local `/healthz`
+  (the image has no shell or curl).
+- Backup: `docker compose stop && docker compose cp we-up:/data/we-up.db ./we-up-backup.db && docker compose start`.
+  Stop first: a running database can have recent writes in `we-up.db-wal`.
 
 ### Resource targets
 
@@ -386,8 +393,9 @@ through the UI or API.
 
 ```
 we-up/
-├── main.go                 # config, open DB, start scheduler + server
+├── main.go                 # commands (serve, healthcheck, version), start-up, shutdown
 ├── internal/
+│   ├── config/             # WEUP_* environment variables
 │   ├── db/                 # open, pragmas, migrations/*.sql, queries
 │   ├── check/              # scheduler.go, state.go, http.go, tcp.go, ping.go
 │   ├── alert/              # queue + webhook sender
