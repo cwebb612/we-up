@@ -1,10 +1,10 @@
 # we-up
 
 Self-hosted uptime monitor with a web UI and a key-authenticated REST API.
-It works like a much smaller [Uptime Kuma](https://github.com/louislam/uptime-kuma):
-one Go binary, one SQLite file, about 13 MB of RAM when idle.
+One Go binary, one SQLite file, about 13 MB of RAM when idle.
+Inspired by [Uptime Kuma](https://github.com/louislam/uptime-kuma).
 
-Status: milestone 2 (API and auth) done. The web UI for monitors comes in milestone 4. See [PLAN.md](PLAN.md) for the full design and milestones.
+Status: milestone 3 (webhook alerts and certificate expiry alerts) done. The web UI for monitors comes in milestone 4. See [PLAN.md](PLAN.md) for the full design and milestones.
 
 ## Run with Docker
 
@@ -60,4 +60,4 @@ Run the Go server (`make build-go && ./bin/we-up`) and, in another terminal,
 
 ## License
 
-Contains code and design adapted from Uptime Kuma (MIT). See [NOTICE](NOTICE).
+MIT. See [LICENSE](LICENSE).

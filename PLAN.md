@@ -1,14 +1,10 @@
 # We Up — Plan
 
 We Up is a small, self-hosted uptime monitor for one person's home lab / mini rack.
-It is a simplified [Uptime Kuma](https://github.com/louislam/uptime-kuma):
-the same core idea (check things, show up/down history, alert on change),
-with most of the features removed and a clean REST API added.
+It checks things, shows up/down history, alerts on change, and has a clean
+REST API. It is small and opinionated on purpose.
 
 It runs as one Go binary with the web UI inside it. All data is in one SQLite file.
-
-Uptime Kuma is MIT-licensed. We copy its logic and look where it helps, and we
-keep its copyright notice in `NOTICE`.
 
 ---
 
@@ -55,9 +51,9 @@ everywhere that limit allows.
 | SQL | Hand-written queries with `database/sql` | Few tables; no codegen or ORM needed |
 | Migrations | Numbered `.sql` files embedded with `go:embed`, applied in order on start-up, tracked by `PRAGMA user_version` | ~40 lines, no dependency |
 | Ping | `prometheus-community/pro-bing` | Unprivileged ICMP |
-| Passwords | `golang.org/x/crypto/bcrypt` | Same as Uptime Kuma |
+| Passwords | `golang.org/x/crypto/bcrypt` | Standard, slow password hash |
 | Logging | `log/slog` | Stdlib |
-| Frontend | **Vue 3 + Vite + TypeScript**, plain CSS | Small. Layout and heartbeat bar copied from Uptime Kuma's look |
+| Frontend | **Vue 3 + Vite + TypeScript**, plain CSS | Small |
 | Chart | `uPlot` (~45 KB) | Much smaller than Chart.js; one latency chart is all we need |
 | UI routing | `vue-router` | Five screens |
 | Live updates | UI polls the API every 10 s | No event bus, no SSE, no WebSocket |
@@ -80,7 +76,7 @@ Go dependencies in total: `modernc.org/sqlite`, `pro-bing`, `x/crypto`. Nothing 
      and, when a keyword is set, the body (first 1 MB) contains it.
    - **TCP:** UP if a TCP connection to `host:port` opens.
    - **Ping:** UP if 1 of 3 ICMP echo packets returns within ~2.6 s. Latency = average RTT.
-4. **Retries** (default **2**, same meaning as Uptime Kuma): after a failure, the
+4. **Retries** (default **2**): after a failure, the
    monitor is PENDING for up to `retries` more failed checks. The next failure
    makes it DOWN. With the default, a monitor is DOWN after 3 failures in a row
    (about 2 minutes at 60 s). This stops one dropped packet from sending an alert.
@@ -198,7 +194,7 @@ CREATE TABLE monitor (
 CREATE TABLE heartbeat (
   monitor_id  INTEGER NOT NULL REFERENCES monitor(id) ON DELETE CASCADE,
   time        INTEGER NOT NULL,                -- unix seconds
-  status      INTEGER NOT NULL,                -- 0 down, 1 up, 2 pending (Kuma values)
+  status      INTEGER NOT NULL,                -- 0 down, 1 up, 2 pending
   fail_count  INTEGER NOT NULL DEFAULT 0,      -- failures in a row (restores retries on restart)
   latency_ms  INTEGER,
   message     TEXT
@@ -262,7 +258,7 @@ The full reference, with every field and response shape, is in [API.md](API.md).
 | GET | `/monitors/{id}/outages` | DOWN periods: start, end (null if ongoing), duration, first error message. `?since=&limit=` |
 | GET | `/webhooks` · POST | List · create (write access: webhook URLs often contain tokens) |
 | PATCH · DELETE | `/webhooks/{id}` | Update · delete |
-| POST | `/webhooks/{id}/test` | Send a `test` event (milestone 3) |
+| POST | `/webhooks/{id}/test` | Send a `test` event now: `204`, or `502` with the reason |
 | GET · POST | `/api-keys` | List · create (session only) |
 | DELETE | `/api-keys/{id}` | Revoke (session only) |
 | GET | `/auth/status` | Whether setup is needed and who is logged in (the UI's first call) |
@@ -312,6 +308,8 @@ One `POST` with `Content-Type: application/json`. Events: `monitor.down`,
 - `down_since`: start of the outage. Set on `monitor.down` and `monitor.up`.
 - `down_duration_s`: set only on `monitor.up`.
 - `cert_expires_at` and `days_left`: set on `cert.expiring` (and on HTTPS monitors in all events).
+  On `cert.expiring`, `message` is `certificate expires <date>`.
+- `test`: `monitor` and `status` are `null`.
 
 If the webhook has a secret, the request has
 `X-WeUp-Signature: sha256=<hex HMAC-SHA256 of the body>`.
@@ -323,7 +321,7 @@ Discord/Slack need their own format; add a `format` field to `webhook` later if 
 
 ## 7. Web UI
 
-Five screens. Layout copies Uptime Kuma: monitor list on the left, detail on the right.
+Five screens: monitor list on the left, detail on the right.
 
 1. **Setup / Login** — first run creates the admin user; later runs show login.
 2. **Dashboard** — list of monitors with name, status dot, heartbeat bar (last 100
@@ -413,7 +411,7 @@ we-up/
 ├── docker-compose.yml
 ├── Makefile
 ├── PLAN.md
-├── NOTICE
+├── LICENSE
 └── README.md
 ```
 
@@ -447,5 +445,4 @@ we-up/
 ## 13. Ideas for later (not planned)
 
 DNS monitor · push monitor · Discord/ntfy native formats · simple status page ·
-maintenance pause window · Prometheus `/metrics` · import monitors from an
-Uptime Kuma database.
+maintenance pause window · Prometheus `/metrics`.

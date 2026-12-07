@@ -12,14 +12,15 @@ type state struct {
 // small: a new monitor behaves exactly like one that was UP.
 var initialState = state{status: db.StatusUp}
 
-// EventKind says how a monitor's status changed. Only these two changes
-// send alerts; PENDING never does.
+// EventKind is what an alert is about. Only two status changes alert
+// (PENDING never does), plus a certificate that is about to expire.
 type EventKind int
 
 const (
-	noEvent   EventKind = iota
-	EventDown           // the monitor entered DOWN
-	EventUp             // the monitor went from DOWN to UP
+	noEvent           EventKind = iota
+	EventDown                   // the monitor entered DOWN
+	EventUp                     // the monitor went from DOWN to UP
+	EventCertExpiring           // the certificate crossed a days-left threshold (cert.go)
 )
 
 func (k EventKind) String() string {
@@ -28,6 +29,8 @@ func (k EventKind) String() string {
 		return "down"
 	case EventUp:
 		return "up"
+	case EventCertExpiring:
+		return "cert expiring"
 	default:
 		return "none"
 	}

@@ -85,9 +85,9 @@ func TestUpdateMonitor(t *testing.T) {
 	m := a.createMonitor(cookie, map[string]any{"name": "Site", "type": "http", "target": "https://a.example", "keyword": "OK"})
 	path := "/api/v1/monitors/" + itoa(m.ID)
 
-	// A stored certificate date belongs to the target.
+	// A stored certificate date and its last alert belong to the target.
 	expires := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	if err := a.db.SetCertExpiry(context.Background(), m.ID, expires); err != nil {
+	if err := a.db.SetCert(context.Background(), m.ID, expires, 7); err != nil {
 		t.Fatal(err)
 	}
 
@@ -97,8 +97,12 @@ func TestUpdateMonitor(t *testing.T) {
 	}
 
 	got = expect[monitorJSON](t, a.do("PATCH", path, map[string]any{"target": "https://b.example"}, session(cookie)), 200)
-	if got.CertExpiresAt != nil {
-		t.Fatal("new target kept the old certificate expiry")
+	stored, err := a.db.GetMonitor(context.Background(), m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CertExpiresAt != nil || stored.CertAlertDays != 0 {
+		t.Fatal("new target kept the old certificate expiry or alert")
 	}
 
 	got = expect[monitorJSON](t, a.do("PATCH", path, map[string]any{"type": "tcp", "target": "b.example:443"}, session(cookie)), 200)

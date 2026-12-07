@@ -43,12 +43,21 @@ func TestMonitorRoundTrip(t *testing.T) {
 	}
 
 	expires := time.Date(2027, 2, 14, 0, 0, 0, 0, time.UTC)
-	if err := d.SetCertExpiry(ctx, m.ID, expires); err != nil {
+	if err := d.SetCert(ctx, m.ID, expires, 7); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = d.GetMonitor(ctx, m.ID)
-	if got.CertExpiresAt == nil || !got.CertExpiresAt.Equal(expires) {
-		t.Fatalf("CertExpiresAt = %v, want %v", got.CertExpiresAt, expires)
+	if got.CertExpiresAt == nil || !got.CertExpiresAt.Equal(expires) || got.CertAlertDays != 7 {
+		t.Fatalf("certificate = %v, %d days; want %v, 7 days", got.CertExpiresAt, got.CertAlertDays, expires)
+	}
+
+	// UpdateMonitor writes the certificate fields too; 0 is stored as NULL.
+	got.CertAlertDays = 0
+	if got, err = d.UpdateMonitor(ctx, got); err != nil || got.CertAlertDays != 0 {
+		t.Fatalf("UpdateMonitor: %v, CertAlertDays = %d", err, got.CertAlertDays)
+	}
+	if err := d.SetCert(ctx, 999, expires, 0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SetCert(999) err = %v, want ErrNotFound", err)
 	}
 
 	active, err := d.ListActiveMonitors(ctx)

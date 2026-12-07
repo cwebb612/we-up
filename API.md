@@ -163,9 +163,43 @@ An outage starts at the first DOWN check and ends at the next UP check. `end` is
 | POST | `/webhooks` | write | Create: `name` (1–100 chars), `url` (http/https), optional `secret`, `active` (default true) |
 | PATCH | `/webhooks/{id}` | write | Change only the fields you send. `"secret": ""` removes the secret |
 | DELETE | `/webhooks/{id}` | write | Delete |
+| POST | `/webhooks/{id}/test` | write | Send one `test` alert now (also to an inactive webhook). `204` if the webhook answered 2xx, else `502` with the reason, for example `"webhook answered 404 Not Found"` |
 
 Responses never contain the secret, only `"has_secret": true|false`.
-The payload that We Up sends is described in PLAN.md section 6.
+
+### What We Up sends
+
+One `POST` with `Content-Type: application/json` for each alert, to every
+active webhook. Events: `monitor.down`, `monitor.up`, `cert.expiring`, `test`.
+
+```json
+{
+  "event": "monitor.up",
+  "time": "2026-12-07T16:03:00Z",
+  "monitor": { "id": 3, "name": "NAS", "type": "http", "target": "https://nas.lan" },
+  "status": "up",
+  "message": "200 OK",
+  "latency_ms": 12,
+  "cert_expires_at": "2027-02-14T00:00:00Z",
+  "days_left": 68,
+  "down_since": "2026-12-07T16:00:00Z",
+  "down_duration_s": 180
+}
+```
+
+| Field | Set on |
+|---|---|
+| `monitor`, `status` | every event except `test` (`null` there) |
+| `cert_expires_at`, `days_left` | every event of an HTTPS monitor |
+| `down_since` | `monitor.down`, `monitor.up` |
+| `down_duration_s` | `monitor.up` |
+
+If the webhook has a secret, the request has
+`X-WeUp-Signature: sha256=<hex HMAC-SHA256 of the body, keyed with the secret>`.
+Check it like this: `printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET"`.
+
+A failed POST (no answer, or not 2xx) is retried after 5 s, 30 s, and 2 min,
+then logged. Alerts still waiting at shutdown are lost.
 
 ## API keys (web UI session only)
 

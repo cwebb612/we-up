@@ -78,7 +78,7 @@ func TestHTTPKeyword(t *testing.T) {
 		t.Errorf("keyword present: %q", res.Message)
 	}
 
-	m.Keyword = "Healthy" // case-sensitive, like Uptime Kuma
+	m.Keyword = "Healthy" // case-sensitive
 	if res := checkHTTP(t, m); res.OK || !strings.Contains(res.Message, `keyword "Healthy" not found`) {
 		t.Errorf("keyword absent: ok=%v %q", res.OK, res.Message)
 	}

@@ -9,7 +9,8 @@ import (
 	"time"
 )
 
-// Status is the result of a check. The numbers match Uptime Kuma.
+// Status is the result of a check. The numbers are stored in the database:
+// never change them.
 type Status int
 
 const (

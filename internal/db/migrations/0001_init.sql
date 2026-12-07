@@ -44,7 +44,7 @@ CREATE TABLE monitor (
 CREATE TABLE heartbeat (
   monitor_id INTEGER NOT NULL REFERENCES monitor(id) ON DELETE CASCADE,
   time       INTEGER NOT NULL,
-  status     INTEGER NOT NULL CHECK (status IN (0, 1, 2)),  -- 0 down, 1 up, 2 pending (Kuma values)
+  status     INTEGER NOT NULL CHECK (status IN (0, 1, 2)),  -- 0 down, 1 up, 2 pending
   fail_count INTEGER NOT NULL DEFAULT 0,                    -- failures in a row; restores retries on restart
   latency_ms INTEGER,
   message    TEXT

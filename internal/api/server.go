@@ -22,10 +22,16 @@ type Checks interface {
 	Recent(since time.Time) map[int64][]db.Heartbeat // in-memory heartbeats per monitor
 }
 
+// Alerts is the part of the alert sender (*alert.Sender) the API uses.
+type Alerts interface {
+	Test(ctx context.Context, wh db.Webhook) error // send one test alert now
+}
+
 // Options configures the handler.
 type Options struct {
 	DB     *db.DB
 	Checks Checks
+	Alerts Alerts
 	UI     fs.FS // ui.Dist(); may lack index.html in dev builds
 	Logger *slog.Logger
 }
@@ -33,6 +39,7 @@ type Options struct {
 type server struct {
 	db     *db.DB
 	checks Checks
+	alerts Alerts
 	log    *slog.Logger
 	logins *loginLimiter
 	stats  *statsCache
@@ -44,6 +51,7 @@ func New(opts Options) http.Handler {
 	s := &server{
 		db:     opts.DB,
 		checks: opts.Checks,
+		alerts: opts.Alerts,
 		log:    opts.Logger,
 		logins: newLoginLimiter(),
 		stats:  newStatsCache(opts.DB),
@@ -80,6 +88,7 @@ func New(opts Options) http.Handler {
 	route("POST /api/v1/webhooks", writeAccess, s.createWebhook)
 	route("PATCH /api/v1/webhooks/{id}", writeAccess, s.updateWebhook)
 	route("DELETE /api/v1/webhooks/{id}", writeAccess, s.deleteWebhook)
+	route("POST /api/v1/webhooks/{id}/test", writeAccess, s.testWebhook)
 
 	route("GET /api/v1/api-keys", sessionOnly, s.listAPIKeys)
 	route("POST /api/v1/api-keys", sessionOnly, s.createAPIKey)
