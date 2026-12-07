@@ -79,7 +79,7 @@ Go dependencies in total: `modernc.org/sqlite`, `pro-bing`, `x/crypto`. Nothing 
    - **HTTP(s):** `GET` the URL with `User-Agent: we-up/<version>`. Follow up to 5 redirects. UP if the status is 200–399
      and, when a keyword is set, the body (first 1 MB) contains it.
    - **TCP:** UP if a TCP connection to `host:port` opens.
-   - **Ping:** UP if 1 of 3 ICMP echo packets returns. Latency = average RTT.
+   - **Ping:** UP if 1 of 3 ICMP echo packets returns within ~2.6 s. Latency = average RTT.
 4. **Retries** (default **2**, same meaning as Uptime Kuma): after a failure, the
    monitor is PENDING for up to `retries` more failed checks. The next failure
    makes it DOWN. With the default, a monitor is DOWN after 3 failures in a row
@@ -130,7 +130,8 @@ Go dependencies in total: `modernc.org/sqlite`, `pro-bing`, `x/crypto`. Nothing 
 ### Data retention
 
 - Heartbeats are kept **90 days** (`WEUP_RETENTION_DAYS`), then deleted by a
-  nightly job (in batches), followed by `PRAGMA incremental_vacuum`.
+  job that runs at start-up and then every 24 h (in batches, one monitor at a time),
+  followed by `PRAGMA incremental_vacuum`.
 - Uptime and latency numbers are computed from raw heartbeats with an index on
   `(monitor_id, time)`. At 200 monitors × 60 s × 90 days ≈ 26 M rows. No aggregate tables.
 - **Uptime % = UP beats ÷ (UP + DOWN beats).** PENDING beats are not counted,

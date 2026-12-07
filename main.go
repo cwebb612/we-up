@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/cwebb612/we-up/internal/api"
+	"github.com/cwebb612/we-up/internal/check"
 	"github.com/cwebb612/we-up/internal/config"
 	"github.com/cwebb612/we-up/internal/db"
 	"github.com/cwebb612/we-up/ui"
@@ -84,6 +85,24 @@ func serve(ctx context.Context, cfg config.Config, logOut io.Writer) error {
 			log.Error("close database", "err", err)
 		}
 	}()
+
+	scheduler := check.New(database, check.Options{
+		Logger:    log,
+		UserAgent: "we-up/" + version,
+	})
+	if err := scheduler.Start(ctx); err != nil {
+		scheduler.Stop()
+		return fmt.Errorf("start scheduler: %w", err)
+	}
+	defer scheduler.Stop() // runs before database.Close
+
+	retentionCtx, stopRetention := context.WithCancel(ctx)
+	retentionDone := make(chan struct{})
+	go func() {
+		defer close(retentionDone)
+		database.RunRetention(retentionCtx, cfg.RetentionDays, log)
+	}()
+	defer func() { stopRetention(); <-retentionDone }() // runs before database.Close
 
 	// Listen before logging "listening", so a busy port fails loudly here.
 	ln, err := net.Listen("tcp", cfg.Addr())
