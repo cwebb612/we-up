@@ -1,0 +1,19 @@
+# Build output
+/bin/
+/dist/
+web/dist/
+web/node_modules/
+
+# Runtime data
+/data/
+*.db
+*.db-wal
+*.db-shm
+
+# Env and editor
+.env
+.env.*
+.DS_Store
+.idea/
+.vscode/
+coverage.out
