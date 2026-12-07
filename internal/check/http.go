@@ -1,6 +1,7 @@
 package check
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -8,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/cwebb612/we-up/internal/db"
@@ -73,7 +73,7 @@ func (c *httpChecker) Check(ctx context.Context, m db.Monitor) Result {
 	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
-		return fail(unwrapURLError(err))
+		return Result{Message: unwrapURLError(err).Error()}
 	}
 	defer resp.Body.Close()
 	latency := time.Since(start)
@@ -87,9 +87,9 @@ func (c *httpChecker) Check(ctx context.Context, m db.Monitor) Result {
 	if m.Keyword != "" {
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
 		if err != nil {
-			return fail(fmt.Errorf("read body: %w", err))
+			return Result{Message: "read body: " + err.Error()}
 		}
-		if !strings.Contains(string(body), m.Keyword) {
+		if !bytes.Contains(body, []byte(m.Keyword)) {
 			res.Message = fmt.Sprintf("%s, but keyword %q not found", resp.Status, m.Keyword)
 			return res
 		}

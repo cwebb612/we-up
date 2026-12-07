@@ -30,7 +30,7 @@ func (pingChecker) Check(ctx context.Context, m db.Monitor) Result {
 	// Resolve here with ctx, so a slow DNS server counts against the timeout.
 	ip, err := resolveIP(ctx, m.Target)
 	if err != nil {
-		return fail(err)
+		return Result{Message: err.Error()}
 	}
 
 	pinger := probing.New("")
@@ -45,7 +45,7 @@ func (pingChecker) Check(ctx context.Context, m db.Monitor) Result {
 	}
 
 	if err := pinger.RunWithContext(ctx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
-		return fail(err)
+		return Result{Message: err.Error()}
 	}
 
 	stats := pinger.Statistics()

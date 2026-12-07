@@ -60,7 +60,7 @@ func scanMonitor(row interface{ Scan(...any) error }) (Monitor, error) {
 // The schema's CHECK constraints reject invalid values.
 func (d *DB) CreateMonitor(ctx context.Context, m Monitor) (Monitor, error) {
 	now := time.Now().UTC().Truncate(time.Second)
-	res, err := d.Write.ExecContext(ctx, `
+	res, err := d.ExecContext(ctx, `
 		INSERT INTO monitor (name, type, target, interval_s, timeout_s, retries,
 			keyword, ignore_tls, active, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -78,13 +78,13 @@ func (d *DB) CreateMonitor(ctx context.Context, m Monitor) (Monitor, error) {
 
 // GetMonitor returns the monitor with the given ID, or sql.ErrNoRows.
 func (d *DB) GetMonitor(ctx context.Context, id int64) (Monitor, error) {
-	row := d.Read.QueryRowContext(ctx, `SELECT `+monitorColumns+` FROM monitor WHERE id = ?`, id)
+	row := d.QueryRowContext(ctx, `SELECT `+monitorColumns+` FROM monitor WHERE id = ?`, id)
 	return scanMonitor(row)
 }
 
 // ListActiveMonitors returns every monitor with active = 1, ordered by ID.
 func (d *DB) ListActiveMonitors(ctx context.Context) ([]Monitor, error) {
-	rows, err := d.Read.QueryContext(ctx, `SELECT `+monitorColumns+` FROM monitor WHERE active = 1 ORDER BY id`)
+	rows, err := d.QueryContext(ctx, `SELECT `+monitorColumns+` FROM monitor WHERE active = 1 ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("list monitors: %w", err)
 	}
@@ -103,7 +103,7 @@ func (d *DB) ListActiveMonitors(ctx context.Context) ([]Monitor, error) {
 
 // SetCertExpiry stores the TLS certificate expiry date of an HTTPS monitor.
 func (d *DB) SetCertExpiry(ctx context.Context, monitorID int64, expiresAt time.Time) error {
-	_, err := d.Write.ExecContext(ctx,
+	_, err := d.ExecContext(ctx,
 		`UPDATE monitor SET cert_expires_at = ? WHERE id = ?`, expiresAt.Unix(), monitorID)
 	if err != nil {
 		return fmt.Errorf("set cert expiry: %w", err)

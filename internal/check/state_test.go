@@ -8,10 +8,9 @@ import (
 
 func TestNext(t *testing.T) {
 	var (
-		fresh   = state{}
-		up      = state{status: db.StatusUp, known: true}
-		pending = func(n int) state { return state{status: db.StatusPending, failCount: n, known: true} }
-		down    = func(n int) state { return state{status: db.StatusDown, failCount: n, known: true} }
+		up      = initialState
+		pending = func(n int) state { return state{status: db.StatusPending, failCount: n} }
+		down    = func(n int) state { return state{status: db.StatusDown, failCount: n} }
 	)
 
 	cases := []struct {
@@ -22,9 +21,6 @@ func TestNext(t *testing.T) {
 		want    state
 		event   EventKind
 	}{
-		{"new monitor passes", fresh, true, 2, up, noEvent},
-		{"new monitor fails", fresh, false, 2, pending(1), noEvent},
-		{"new monitor fails, no retries", fresh, false, 0, down(1), EventDown},
 		{"up passes", up, true, 2, up, noEvent},
 		{"up fails", up, false, 2, pending(1), noEvent},
 		{"up fails, no retries", up, false, 0, down(1), EventDown},
@@ -43,7 +39,7 @@ func TestNext(t *testing.T) {
 }
 
 func TestRetriesTwoMeansDownOnThirdFailure(t *testing.T) {
-	st := state{status: db.StatusUp, known: true}
+	st := initialState
 	var events []EventKind
 	for range 3 {
 		var ev EventKind

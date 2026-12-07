@@ -16,7 +16,7 @@ func (tcpChecker) Check(ctx context.Context, m db.Monitor) Result {
 	start := time.Now()
 	conn, err := dialer.DialContext(ctx, "tcp", m.Target)
 	if err != nil {
-		return fail(err)
+		return Result{Message: err.Error()}
 	}
 	latency := time.Since(start)
 	conn.Close()

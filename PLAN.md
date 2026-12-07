@@ -100,8 +100,8 @@ Go dependencies in total: `modernc.org/sqlite`, `pro-bing`, `x/crypto`. Nothing 
 8. The scheduler keeps the **last 100 heartbeats of each monitor in memory**
    (a ring buffer, ~1 MB for 200 monitors). The dashboard heartbeat bars read
    from this buffer, not from SQLite.
-9. Each heartbeat is one `INSERT` on the single writer connection.
-   200 monitors at 60 s is ~3 writes/s, so no batching is needed.
+9. Each heartbeat is one `INSERT`. 200 monitors at 60 s is ~3 writes/s,
+   so no batching is needed.
 
 ### Alerts
 
@@ -150,7 +150,9 @@ Go dependencies in total: `modernc.org/sqlite`, `pro-bing`, `x/crypto`. Nothing 
 
 PRAGMAs on open: `journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON`,
 `busy_timeout=5000`. `auto_vacuum=INCREMENTAL` is set when the DB is created.
-One connection does all writes; reads use a pool of 4.
+One pool of up to 4 connections. `BEGIN IMMEDIATE` plus `busy_timeout` makes the
+rare overlapping write wait instead of fail. All pending migrations run in one
+transaction.
 
 ```sql
 CREATE TABLE user (
@@ -293,7 +295,6 @@ One `POST` with `Content-Type: application/json`. Events: `monitor.down`,
   "time": "2026-12-07T16:00:00Z",
   "monitor": { "id": 3, "name": "NAS", "type": "http", "target": "https://nas.lan" },
   "status": "down",
-  "previous_status": "up",
   "message": "dial tcp 10.0.0.5:443: connect: connection refused",
   "latency_ms": null,
   "cert_expires_at": null,

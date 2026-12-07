@@ -31,9 +31,3 @@ func defaultCheckers(userAgent string) map[string]Checker {
 		db.TypePing: pingChecker{},
 	}
 }
-
-// fail builds a failed Result from an error. (The scheduler replaces the
-// message with "timed out after ..." when the timeout caused the failure.)
-func fail(err error) Result {
-	return Result{Message: err.Error()}
-}

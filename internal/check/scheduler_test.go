@@ -57,6 +57,8 @@ func newHarness(t *testing.T, results ...Result) *harness {
 		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Checkers: map[string]Checker{db.TypeHTTP: h.fake, db.TypeTCP: blockingChecker{}},
 		OnEvent:  func(e Event) { h.events <- e },
+		// Cleanup runs too, so every test checks that Stop waits for it.
+		RetentionDays: 90,
 	})
 	h.sched.startJitter = 0
 	t.Cleanup(func() {
@@ -108,7 +110,7 @@ func TestCheckOnceFollowsRetryRules(t *testing.T) {
 	m := h.monitor(t, true)
 	ctx := context.Background()
 
-	var st state
+	st := initialState
 	var downSince time.Time
 	var statuses []db.Status
 	for range 4 {
@@ -124,11 +126,11 @@ func TestCheckOnceFollowsRetryRules(t *testing.T) {
 	}
 
 	down := h.waitEvent(t)
-	if down.Kind != EventDown || *down.Previous != db.StatusPending || down.Heartbeat.Message != "connection refused" {
+	if down.Kind != EventDown || down.Heartbeat.Message != "connection refused" {
 		t.Fatalf("first event = %+v", down)
 	}
 	up := h.waitEvent(t)
-	if up.Kind != EventUp || *up.Previous != db.StatusDown || !up.DownSince.Equal(down.DownSince) {
+	if up.Kind != EventUp || !up.DownSince.Equal(down.DownSince) {
 		t.Fatalf("second event = %+v (down since %v)", up, down.DownSince)
 	}
 	if !downSince.IsZero() {
@@ -210,7 +212,7 @@ func TestSetPauseAndRemove(t *testing.T) {
 	if err := h.sched.Set(m); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.sched.runners) != 0 {
+	if len(h.sched.running) != 0 {
 		t.Fatal("paused monitor still has a runner")
 	}
 	if len(h.sched.Recent(time.Time{})[m.ID]) != 1 {
@@ -230,8 +232,8 @@ func TestStartSkipsPausedMonitors(t *testing.T) {
 	if err := h.sched.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.sched.runners) != 1 || h.sched.runners[active.ID] == nil {
-		t.Fatalf("runners = %v, want only monitor %d", h.sched.runners, active.ID)
+	if len(h.sched.running) != 1 || h.sched.running[active.ID] == nil {
+		t.Fatalf("runners = %v, want only monitor %d", h.sched.running, active.ID)
 	}
 	if err := h.sched.Start(context.Background()); err == nil {
 		t.Fatal("second Start: want error")
@@ -242,7 +244,7 @@ func TestRecentSince(t *testing.T) {
 	h := newHarness(t)
 	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	for i := range 3 {
-		h.sched.remember(db.Heartbeat{MonitorID: 1, Time: t0.Add(time.Duration(i) * time.Minute)})
+		h.sched.remember(context.Background(), db.Heartbeat{MonitorID: 1, Time: t0.Add(time.Duration(i) * time.Minute)})
 	}
 	if got := h.sched.Recent(t0.Add(time.Minute))[1]; len(got) != 1 || !got[0].Time.Equal(t0.Add(2*time.Minute)) {
 		t.Fatalf("Recent(since) = %+v, want only the newest beat", got)
@@ -256,7 +258,7 @@ func TestHistoryIsCapped(t *testing.T) {
 	h := newHarness(t)
 	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	for i := range historySize + 5 {
-		h.sched.remember(db.Heartbeat{MonitorID: 1, Time: t0.Add(time.Duration(i) * time.Second)})
+		h.sched.remember(context.Background(), db.Heartbeat{MonitorID: 1, Time: t0.Add(time.Duration(i) * time.Second)})
 	}
 	beats := h.sched.Recent(time.Time{})[1]
 	if len(beats) != historySize || !beats[0].Time.Equal(t0.Add(5*time.Second)) {
@@ -281,7 +283,7 @@ func TestCertExpirySaved(t *testing.T) {
 	h := newHarness(t, Result{OK: true, CertExpiresAt: &expires})
 	m := h.monitor(t, true)
 
-	h.sched.checkOnce(context.Background(), &m, state{}, time.Time{})
+	h.sched.checkOnce(context.Background(), &m, initialState, time.Time{})
 	got, err := h.db.GetMonitor(context.Background(), m.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -320,12 +322,12 @@ func TestStopDuringCheckRecordsNothing(t *testing.T) {
 	}
 }
 
-func TestNewMonitorEventHasNoPrevious(t *testing.T) {
-	h := newHarness(t, miss)
-	m := h.monitor(t, true)
-	m.Retries = 0
-	h.sched.checkOnce(context.Background(), &m, state{}, time.Time{})
-	if e := h.waitEvent(t); e.Kind != EventDown || e.Previous != nil {
-		t.Fatalf("event = %+v, want down with no previous status", e)
+func TestRemovedMonitorStaysRemoved(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // like a goroutine whose monitor was removed mid-check
+	h.sched.remember(ctx, db.Heartbeat{MonitorID: 7})
+	if len(h.sched.Recent(time.Time{})) != 0 {
+		t.Fatal("a stopped monitor added a heartbeat to the history")
 	}
 }

@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"log/slog"
 	"net/http"
 )
 
@@ -11,9 +10,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(v); err != nil {
-		slog.Debug("write json response", "err", err)
-	}
+	_ = json.NewEncoder(w).Encode(v) // the client may be gone; nothing to do
 }
 
 // writeError writes {"error": msg}.

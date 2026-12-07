@@ -29,7 +29,7 @@ func beat(d *DB, t *testing.T, id int64, at time.Time, status Status) {
 }
 
 func TestMonitorRoundTrip(t *testing.T) {
-	d, _ := openTemp(t)
+	d := openTemp(t)
 	ctx := context.Background()
 	m := newMonitor(t, d, true)
 	paused := newMonitor(t, d, false)
@@ -66,7 +66,7 @@ func TestMonitorRoundTrip(t *testing.T) {
 }
 
 func TestRecentHeartbeats(t *testing.T) {
-	d, _ := openTemp(t)
+	d := openTemp(t)
 	m := newMonitor(t, d, true)
 	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	latency := int64(42)
@@ -105,19 +105,16 @@ func TestDownSince(t *testing.T) {
 	cases := []struct {
 		name  string
 		beats []Status
-		want  *time.Time // nil = not down
+		want  time.Time // zero = not down
 	}{
-		{"no heartbeats", nil, nil},
-		{"up", []Status{StatusUp}, nil},
-		{"pending", []Status{StatusUp, StatusPending}, nil},
-		{"down from the start", []Status{StatusDown, StatusDown}, ptr(at(0))},
-		{"down after up and pending", []Status{StatusUp, StatusPending, StatusDown, StatusDown}, ptr(at(2))},
-		{"second outage", []Status{StatusDown, StatusUp, StatusPending, StatusDown}, ptr(at(3))},
-		{"recovered", []Status{StatusDown, StatusUp}, nil},
+		{"no heartbeats", nil, time.Time{}},
+		{"down from the start", []Status{StatusDown, StatusDown}, at(0)},
+		{"down after up and pending", []Status{StatusUp, StatusPending, StatusDown, StatusDown}, at(2)},
+		{"second outage", []Status{StatusDown, StatusUp, StatusPending, StatusDown}, at(3)},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			d, _ := openTemp(t)
+			d := openTemp(t)
 			m := newMonitor(t, d, true)
 			for i, st := range c.beats {
 				beat(d, t, m.ID, at(i), st)
@@ -126,24 +123,21 @@ func TestDownSince(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			switch {
-			case c.want == nil && got != nil:
-				t.Fatalf("got %v, want nil", *got)
-			case c.want != nil && (got == nil || !got.Equal(*c.want)):
-				t.Fatalf("got %v, want %v", got, *c.want)
+			if !got.Equal(c.want) {
+				t.Fatalf("got %v, want %v", got, c.want)
 			}
 		})
 	}
 }
 
 func TestPruneHeartbeats(t *testing.T) {
-	d, _ := openTemp(t)
+	d := openTemp(t)
 	a := newMonitor(t, d, true)
 	b := newMonitor(t, d, false)
 	cutoff := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
 	// More old rows than one batch, so the batch loop runs more than once.
-	tx, _ := d.Write.Begin()
+	tx, _ := d.Begin()
 	for i := range pruneBatchSize + 10 {
 		tx.Exec("INSERT INTO heartbeat (monitor_id, time, status) VALUES (?, ?, 1)", a.ID, cutoff.Unix()-int64(i)-1)
 	}
@@ -162,10 +156,8 @@ func TestPruneHeartbeats(t *testing.T) {
 		t.Fatalf("deleted %d rows, want %d", n, pruneBatchSize+11)
 	}
 	var left int
-	d.Read.QueryRow("SELECT count(*) FROM heartbeat").Scan(&left)
+	d.QueryRow("SELECT count(*) FROM heartbeat").Scan(&left)
 	if left != 2 {
 		t.Fatalf("%d rows left, want 2", left)
 	}
 }
-
-func ptr[T any](v T) *T { return &v }

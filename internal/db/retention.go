@@ -23,7 +23,7 @@ func (d *DB) PruneHeartbeats(ctx context.Context, cutoff time.Time) (int64, erro
 	var total int64
 	for _, id := range ids {
 		for {
-			res, err := d.Write.ExecContext(ctx, `
+			res, err := d.ExecContext(ctx, `
 				DELETE FROM heartbeat WHERE rowid IN (
 					SELECT rowid FROM heartbeat WHERE monitor_id = ? AND time < ? LIMIT ?)`,
 				id, cutoff.Unix(), pruneBatchSize)
@@ -38,14 +38,14 @@ func (d *DB) PruneHeartbeats(ctx context.Context, cutoff time.Time) (int64, erro
 		}
 	}
 
-	if _, err := d.Write.ExecContext(ctx, "PRAGMA incremental_vacuum"); err != nil {
+	if _, err := d.ExecContext(ctx, "PRAGMA incremental_vacuum"); err != nil {
 		return total, fmt.Errorf("incremental vacuum: %w", err)
 	}
 	return total, nil
 }
 
 func (d *DB) monitorIDs(ctx context.Context) ([]int64, error) {
-	rows, err := d.Read.QueryContext(ctx, `SELECT id FROM monitor ORDER BY id`)
+	rows, err := d.QueryContext(ctx, `SELECT id FROM monitor ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("list monitor ids: %w", err)
 	}

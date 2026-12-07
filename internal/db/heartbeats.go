@@ -3,8 +3,8 @@ package db
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -42,7 +42,7 @@ type Heartbeat struct {
 
 // InsertHeartbeat stores one check result.
 func (d *DB) InsertHeartbeat(ctx context.Context, hb Heartbeat) error {
-	_, err := d.Write.ExecContext(ctx, `
+	_, err := d.ExecContext(ctx, `
 		INSERT INTO heartbeat (monitor_id, time, status, fail_count, latency_ms, message)
 		VALUES (?, ?, ?, ?, ?, ?)`,
 		hb.MonitorID, hb.Time.Unix(), hb.Status, hb.FailCount, hb.LatencyMs, nullString(hb.Message))
@@ -54,7 +54,7 @@ func (d *DB) InsertHeartbeat(ctx context.Context, hb Heartbeat) error {
 
 // RecentHeartbeats returns the newest heartbeats of a monitor, oldest first.
 func (d *DB) RecentHeartbeats(ctx context.Context, monitorID int64, limit int) ([]Heartbeat, error) {
-	rows, err := d.Read.QueryContext(ctx, `
+	rows, err := d.QueryContext(ctx, `
 		SELECT monitor_id, time, status, fail_count, latency_ms, message
 		FROM heartbeat
 		WHERE monitor_id = ?
@@ -87,27 +87,25 @@ func (d *DB) RecentHeartbeats(ctx context.Context, monitorID int64, limit int) (
 		return nil, fmt.Errorf("recent heartbeats: %w", err)
 	}
 
-	// Reverse to oldest first.
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
+	slices.Reverse(out) // oldest first
 	return out, nil
 }
 
-// DownSince returns the time of the first DOWN heartbeat of the current
-// outage: the first DOWN after the most recent UP. It returns nil if the
-// monitor's latest heartbeat is not DOWN.
-func (d *DB) DownSince(ctx context.Context, monitorID int64) (*time.Time, error) {
+// DownSince returns the start of a monitor's current outage: the first DOWN
+// heartbeat after the last heartbeat that was not DOWN. Call it only when the
+// latest heartbeat is DOWN. It returns the zero time if there is none.
+func (d *DB) DownSince(ctx context.Context, monitorID int64) (time.Time, error) {
 	var since sql.NullInt64
-	err := d.Read.QueryRowContext(ctx, `
+	err := d.QueryRowContext(ctx, `
 		SELECT min(time) FROM heartbeat
-		WHERE monitor_id = ?1
-		  AND status = 0
-		  AND time > coalesce((SELECT max(time) FROM heartbeat WHERE monitor_id = ?1 AND status = 1), -1)
-		  AND (SELECT status FROM heartbeat WHERE monitor_id = ?1 ORDER BY time DESC, rowid DESC LIMIT 1) = 0`,
+		WHERE monitor_id = ?1 AND status = 0
+		  AND time > coalesce((SELECT max(time) FROM heartbeat WHERE monitor_id = ?1 AND status != 0), -1)`,
 		monitorID).Scan(&since)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("down since: %w", err)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("down since: %w", err)
 	}
-	return fromUnixNull(since), nil
+	if !since.Valid {
+		return time.Time{}, nil
+	}
+	return time.Unix(since.Int64, 0).UTC(), nil
 }
