@@ -104,15 +104,22 @@ func (d *DB) ListActiveMonitors(ctx context.Context) ([]Monitor, error) {
 	return ms, nil
 }
 
-// UpdateMonitor saves every editable field of m (including the certificate
-// fields) and returns the stored monitor, or ErrNotFound.
+// UpdateMonitor saves the settings of m and returns the stored monitor, or
+// ErrNotFound. It ignores m's certificate fields, because only the
+// scheduler writes them (SetCert): an edit must not undo an alert that was
+// just recorded. When the type or target changes, it clears them, because
+// they belonged to the old target.
 func (d *DB) UpdateMonitor(ctx context.Context, m Monitor) (Monitor, error) {
+	// In an UPDATE, column names on the right of = are the old values.
 	err := d.execOne(ctx, `
-		UPDATE monitor SET name = ?, type = ?, target = ?, interval_s = ?, timeout_s = ?, retries = ?,
-			keyword = ?, ignore_tls = ?, active = ?, cert_expires_at = ?, cert_alert_threshold = ?, updated_at = ?
-		WHERE id = ?`,
-		m.Name, m.Type, m.Target, seconds(m.Interval), seconds(m.Timeout), m.Retries,
-		nullString(m.Keyword), m.IgnoreTLS, m.Active, unixOrNull(m.CertExpiresAt), nullInt(m.CertAlertDays), now().Unix(), m.ID)
+		UPDATE monitor SET
+			cert_expires_at      = iif(type = ?1 AND target = ?2, cert_expires_at, NULL),
+			cert_alert_threshold = iif(type = ?1 AND target = ?2, cert_alert_threshold, NULL),
+			type = ?1, target = ?2, name = ?3, interval_s = ?4, timeout_s = ?5, retries = ?6,
+			keyword = ?7, ignore_tls = ?8, active = ?9, updated_at = ?10
+		WHERE id = ?11`,
+		m.Type, m.Target, m.Name, seconds(m.Interval), seconds(m.Timeout), m.Retries,
+		nullString(m.Keyword), m.IgnoreTLS, m.Active, now().Unix(), m.ID)
 	if err != nil {
 		return Monitor{}, fmt.Errorf("update monitor %d: %w", m.ID, err)
 	}

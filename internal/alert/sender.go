@@ -52,7 +52,7 @@ const (
 	workers      = 2
 	queueSize    = 100
 	postTimeout  = 10 * time.Second
-	maxBodyShown = 200 // bytes of an error response kept for the log
+	maxBodyShown = 200 // bytes of a failed response kept in the error message
 )
 
 // New returns a Sender. Call Start before the first Notify.
@@ -147,8 +147,10 @@ func (s *Sender) deliver(d delivery) {
 			return
 		}
 		s.log.Warn("alert failed; will retry", "webhook", d.webhook.Name, "event", d.event, "in", s.retryDelays[attempt], "err", err)
-		if !sleep(s.ctx, s.retryDelays[attempt]) {
+		select {
+		case <-s.ctx.Done():
 			return
+		case <-time.After(s.retryDelays[attempt]):
 		}
 	}
 }
@@ -187,16 +189,4 @@ func sign(secret string, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(body)
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
-}
-
-// sleep waits for d or until ctx ends. It returns false if ctx ended.
-func sleep(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.C:
-		return true
-	}
 }

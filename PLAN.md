@@ -290,29 +290,12 @@ Authorization: Bearer wu_a1b2c3d4_...
 One `POST` with `Content-Type: application/json`. Events: `monitor.down`,
 `monitor.up`, `cert.expiring`, `test`.
 
-```json
-{
-  "event": "monitor.down",
-  "time": "2026-12-07T16:00:00Z",
-  "monitor": { "id": 3, "name": "NAS", "type": "http", "target": "https://nas.lan" },
-  "status": "down",
-  "message": "dial tcp 10.0.0.5:443: connect: connection refused",
-  "latency_ms": null,
-  "cert_expires_at": null,
-  "days_left": null,
-  "down_since": "2026-12-07T16:00:00Z",
-  "down_duration_s": null
-}
-```
-
-- `down_since`: start of the outage. Set on `monitor.down` and `monitor.up`.
-- `down_duration_s`: set only on `monitor.up`.
-- `cert_expires_at` and `days_left`: set on `cert.expiring` (and on HTTPS monitors in all events).
-  On `cert.expiring`, `message` is `certificate expires <date>`.
-- `test`: `monitor` and `status` are `null`.
-
-If the webhook has a secret, the request has
-`X-WeUp-Signature: sha256=<hex HMAC-SHA256 of the body>`.
+Fields: `event`, `time`, `monitor` (id, name, type, target), `status`,
+`message`, `latency_ms`, `cert_expires_at` and `days_left` (HTTPS monitors),
+`down_since` (down and up), and `down_duration_s` (up). A field that does not
+apply is `null`. If the webhook has a secret, the request has
+`X-WeUp-Signature: sha256=<hex HMAC-SHA256 of the body>`. The example and the
+exact rules are in [API.md](API.md), "What We Up sends".
 
 The payload works directly with ntfy, Home Assistant, n8n, or a small script.
 Discord/Slack need their own format; add a `format` field to `webhook` later if wanted.

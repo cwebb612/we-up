@@ -75,7 +75,7 @@ func now() time.Time {
 	return time.Now().UTC().Truncate(time.Second)
 }
 
-// Helpers for NULL columns: "", 0 (nullInt), and nil are stored as NULL.
+// Helpers for NULL columns: "" and 0 are stored as NULL.
 
 func nullString(s string) sql.NullString {
 	return sql.NullString{String: s, Valid: s != ""}
@@ -83,13 +83,6 @@ func nullString(s string) sql.NullString {
 
 func nullInt(v int) sql.NullInt64 {
 	return sql.NullInt64{Int64: int64(v), Valid: v != 0}
-}
-
-func unixOrNull(t *time.Time) sql.NullInt64 {
-	if t == nil {
-		return sql.NullInt64{}
-	}
-	return sql.NullInt64{Int64: t.Unix(), Valid: true}
 }
 
 func fromUnix(v int64) time.Time {

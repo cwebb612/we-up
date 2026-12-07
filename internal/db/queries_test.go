@@ -51,10 +51,16 @@ func TestMonitorRoundTrip(t *testing.T) {
 		t.Fatalf("certificate = %v, %d days; want %v, 7 days", got.CertExpiresAt, got.CertAlertDays, expires)
 	}
 
-	// UpdateMonitor writes the certificate fields too; 0 is stored as NULL.
-	got.CertAlertDays = 0
-	if got, err = d.UpdateMonitor(ctx, got); err != nil || got.CertAlertDays != 0 {
-		t.Fatalf("UpdateMonitor: %v, CertAlertDays = %d", err, got.CertAlertDays)
+	// Only SetCert writes the certificate fields. UpdateMonitor keeps them,
+	// unless the target changes.
+	edit := got
+	edit.Name, edit.CertExpiresAt, edit.CertAlertDays = "NAS 2", nil, 0
+	if got, err = d.UpdateMonitor(ctx, edit); err != nil || got.CertExpiresAt == nil || got.CertAlertDays != 7 {
+		t.Fatalf("rename: %v, certificate = %v, %d days; want kept", err, got.CertExpiresAt, got.CertAlertDays)
+	}
+	edit.Target = "https://other.lan"
+	if got, err = d.UpdateMonitor(ctx, edit); err != nil || got.CertExpiresAt != nil || got.CertAlertDays != 0 {
+		t.Fatalf("new target: %v, certificate = %v, %d days; want cleared", err, got.CertExpiresAt, got.CertAlertDays)
 	}
 	if err := d.SetCert(ctx, 999, expires, 0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("SetCert(999) err = %v, want ErrNotFound", err)
