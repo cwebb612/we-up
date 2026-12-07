@@ -4,7 +4,7 @@ Self-hosted uptime monitor with a web UI and a key-authenticated REST API.
 It works like a much smaller [Uptime Kuma](https://github.com/louislam/uptime-kuma):
 one Go binary, one SQLite file, about 13 MB of RAM when idle.
 
-Status: milestone 1 (checks) done. Monitors can be added through the API in milestone 2. See [PLAN.md](PLAN.md) for the full design and milestones.
+Status: milestone 2 (API and auth) done. The web UI for monitors comes in milestone 4. See [PLAN.md](PLAN.md) for the full design and milestones.
 
 ## Run with Docker
 
@@ -23,6 +23,23 @@ make build          # builds ui/dist, then bin/we-up
 ./bin/we-up         # serves on :3001, data in ./data
 make build-arm64    # Linux arm64 binary for a Raspberry Pi or similar
 make help           # all tasks
+```
+
+## API
+
+Every feature is in the REST API. See [API.md](API.md) for the full reference.
+
+```sh
+# First run: create the admin account (or use the web UI)
+curl -c cookies -H "Content-Type: application/json" \
+  -d '{"username": "admin", "password": "a long password"}' http://localhost:3001/api/v1/auth/setup
+
+# Create a read-only API key for scripts
+curl -b cookies -H "Content-Type: application/json" \
+  -d '{"name": "my script"}' http://localhost:3001/api/v1/api-keys
+
+# Read data with the key
+curl -H "Authorization: Bearer wu_..." http://localhost:3001/api/v1/monitors
 ```
 
 ## Configuration

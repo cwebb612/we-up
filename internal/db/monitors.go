@@ -3,9 +3,13 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
+
+// ErrNotFound is returned when a row with the given ID does not exist.
+var ErrNotFound = errors.New("not found")
 
 // Monitor types.
 const (
@@ -76,15 +80,30 @@ func (d *DB) CreateMonitor(ctx context.Context, m Monitor) (Monitor, error) {
 	return m, nil
 }
 
-// GetMonitor returns the monitor with the given ID, or sql.ErrNoRows.
+// GetMonitor returns the monitor with the given ID, or ErrNotFound.
 func (d *DB) GetMonitor(ctx context.Context, id int64) (Monitor, error) {
-	row := d.QueryRowContext(ctx, `SELECT `+monitorColumns+` FROM monitor WHERE id = ?`, id)
-	return scanMonitor(row)
+	m, err := scanMonitor(d.QueryRowContext(ctx, `SELECT `+monitorColumns+` FROM monitor WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Monitor{}, ErrNotFound
+	}
+	if err != nil {
+		return Monitor{}, fmt.Errorf("get monitor: %w", err)
+	}
+	return m, nil
+}
+
+// ListMonitors returns every monitor, ordered by name.
+func (d *DB) ListMonitors(ctx context.Context) ([]Monitor, error) {
+	return d.queryMonitors(ctx, `SELECT `+monitorColumns+` FROM monitor ORDER BY name COLLATE NOCASE, id`)
 }
 
 // ListActiveMonitors returns every monitor with active = 1, ordered by ID.
 func (d *DB) ListActiveMonitors(ctx context.Context) ([]Monitor, error) {
-	rows, err := d.QueryContext(ctx, `SELECT `+monitorColumns+` FROM monitor WHERE active = 1 ORDER BY id`)
+	return d.queryMonitors(ctx, `SELECT `+monitorColumns+` FROM monitor WHERE active = 1 ORDER BY id`)
+}
+
+func (d *DB) queryMonitors(ctx context.Context, query string) ([]Monitor, error) {
+	rows, err := d.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("list monitors: %w", err)
 	}
@@ -101,6 +120,43 @@ func (d *DB) ListActiveMonitors(ctx context.Context) ([]Monitor, error) {
 	return out, rows.Err()
 }
 
+// UpdateMonitor saves every editable field of m (including CertExpiresAt)
+// and returns the stored monitor.
+func (d *DB) UpdateMonitor(ctx context.Context, m Monitor) (Monitor, error) {
+	now := time.Now().UTC().Truncate(time.Second)
+	res, err := d.ExecContext(ctx, `
+		UPDATE monitor SET name = ?, type = ?, target = ?, interval_s = ?, timeout_s = ?, retries = ?,
+			keyword = ?, ignore_tls = ?, active = ?, cert_expires_at = ?, updated_at = ?
+		WHERE id = ?`,
+		m.Name, m.Type, m.Target, int64(m.Interval/time.Second), int64(m.Timeout/time.Second), m.Retries,
+		nullString(m.Keyword), m.IgnoreTLS, m.Active, unixOrNull(m.CertExpiresAt), now.Unix(), m.ID)
+	if err != nil {
+		return Monitor{}, fmt.Errorf("update monitor: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Monitor{}, ErrNotFound
+	}
+	return d.GetMonitor(ctx, m.ID)
+}
+
+// DeleteMonitor deletes a monitor and (by ON DELETE CASCADE) its heartbeats.
+func (d *DB) DeleteMonitor(ctx context.Context, id int64) error {
+	return deleteByID(ctx, d, "monitor", id)
+}
+
+// deleteByID deletes one row from table and returns ErrNotFound if there
+// was none. table is always a constant from this package.
+func deleteByID(ctx context.Context, d *DB, table string, id int64) error {
+	res, err := d.ExecContext(ctx, `DELETE FROM `+table+` WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("delete %s: %w", table, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // SetCertExpiry stores the TLS certificate expiry date of an HTTPS monitor.
 func (d *DB) SetCertExpiry(ctx context.Context, monitorID int64, expiresAt time.Time) error {
 	_, err := d.ExecContext(ctx,
@@ -113,6 +169,13 @@ func (d *DB) SetCertExpiry(ctx context.Context, monitorID int64, expiresAt time.
 
 func nullString(s string) sql.NullString {
 	return sql.NullString{String: s, Valid: s != ""}
+}
+
+func unixOrNull(t *time.Time) sql.NullInt64 {
+	if t == nil {
+		return sql.NullInt64{}
+	}
+	return sql.NullInt64{Int64: t.Unix(), Valid: true}
 }
 
 func fromUnixNull(v sql.NullInt64) *time.Time {

@@ -159,6 +159,20 @@ func (s *Scheduler) Recent(since time.Time) map[int64][]db.Heartbeat {
 	return out
 }
 
+// Latest returns the newest in-memory heartbeat of each monitor.
+func (s *Scheduler) Latest() map[int64]db.Heartbeat {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	out := make(map[int64]db.Heartbeat, len(s.history))
+	for id, beats := range s.history {
+		if len(beats) > 0 {
+			out[id] = beats[len(beats)-1]
+		}
+	}
+	return out
+}
+
 // startLocked restores m's state from the database and starts its
 // goroutine. The caller holds mu.
 func (s *Scheduler) startLocked(m db.Monitor) error {

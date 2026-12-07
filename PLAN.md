@@ -226,6 +226,8 @@ Six tables. Status changes (outages) are found from heartbeats, not stored separ
 - Base path `/api/v1`. JSON in and out. `snake_case` fields.
 - Times are RFC 3339 UTC strings (`2026-12-07T16:00:00Z`).
 - Success: `{"data": ...}`. Error: `{"error": "monitor 42 not found"}` with the matching HTTP status.
+  `DELETE` and logout answer `204` with no body.
+- Bodies must be `Content-Type: application/json`; unknown fields are rejected.
 - List limits: `?limit=` (default 100, max 1000) plus `?since=` / `?until=` for time ranges.
 
 ### Auth
@@ -236,13 +238,15 @@ Six tables. Status changes (outages) are found from heartbeats, not stored separ
 | Scripts | `Authorization: Bearer wu_<8-char prefix>_<32-byte secret>` |
 
 - The server stores only the SHA-256 hash of a key. The full key is shown once.
-- `read_only` keys can call `GET` endpoints only.
+- `read_only` keys (the default) can call the `GET` endpoints for monitoring data only.
 - `last_used_at` is written at most once a minute per key.
 - API keys are created and deleted from the UI (session only).
 - Login is rate limited: 5 failed tries per IP per minute.
 - `/auth/setup` works only while no user exists. Run setup right after the first start.
 
 ### Endpoints
+
+The full reference, with every field and response shape, is in [API.md](API.md).
 
 | Method | Path | Description |
 |---|---|---|
@@ -256,11 +260,12 @@ Six tables. Status changes (outages) are found from heartbeats, not stored separ
 | GET | `/monitors/{id}/heartbeats` | Raw results. `?since=&until=&limit=` |
 | GET | `/monitors/{id}/stats` | Uptime % and avg latency for 24 h, 7 d, 30 d, 90 d |
 | GET | `/monitors/{id}/outages` | DOWN periods: start, end (null if ongoing), duration, first error message. `?since=&limit=` |
-| GET | `/webhooks` · POST | List · create |
+| GET | `/webhooks` · POST | List · create (write access: webhook URLs often contain tokens) |
 | PATCH · DELETE | `/webhooks/{id}` | Update · delete |
-| POST | `/webhooks/{id}/test` | Send a `test` event |
+| POST | `/webhooks/{id}/test` | Send a `test` event (milestone 3) |
 | GET · POST | `/api-keys` | List · create (session only) |
 | DELETE | `/api-keys/{id}` | Revoke (session only) |
+| GET | `/auth/status` | Whether setup is needed and who is logged in (the UI's first call) |
 | POST | `/auth/setup` | Create the admin user (works only when no user exists) |
 | POST | `/auth/login` · `/auth/logout` | Session |
 | GET | `/healthz` | `200 ok`, no auth |
