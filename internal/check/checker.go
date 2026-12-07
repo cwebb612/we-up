@@ -1,5 +1,3 @@
-// Package check runs the monitors: it checks each target on its interval,
-// applies the retry rules, stores heartbeats, and reports status changes.
 package check
 
 import (
@@ -9,19 +7,15 @@ import (
 	"github.com/cwebb612/we-up/internal/db"
 )
 
-// Result is the outcome of one check, before retry rules are applied.
 type Result struct {
 	OK            bool
-	Latency       time.Duration // 0 when there was no answer
-	Message       string        // short, human-readable reason
-	CertExpiresAt *time.Time    // set by HTTPS checks
+	Latency       time.Duration
+	Message       string
+	CertExpiresAt *time.Time
 }
 
-// Checker checks one monitor type. To add a monitor type, implement Checker
-// in a new file and register it in defaultCheckers.
 type Checker interface {
-	// Check runs one check. ctx ends when the monitor's timeout is reached.
-	Check(ctx context.Context, m db.Monitor) Result
+	Check(ctx context.Context, monitor db.Monitor) Result
 }
 
 func defaultCheckers(userAgent string) map[string]Checker {

@@ -9,8 +9,7 @@ import (
 	"time"
 )
 
-// Status is the result of a check. The numbers are stored in the database:
-// never change them.
+// Status values are stored in the database: never change them.
 type Status int
 
 const (
@@ -19,8 +18,8 @@ const (
 	StatusPending Status = 2
 )
 
-func (s Status) String() string {
-	switch s {
+func (status Status) String() string {
+	switch status {
 	case StatusDown:
 		return "down"
 	case StatusUp:
@@ -28,33 +27,30 @@ func (s Status) String() string {
 	case StatusPending:
 		return "pending"
 	default:
-		return fmt.Sprintf("status(%d)", int(s))
+		return fmt.Sprintf("status(%d)", int(status))
 	}
 }
 
-// MarshalText makes a Status appear as "up", "down", or "pending" in JSON.
-func (s Status) MarshalText() ([]byte, error) {
-	return []byte(s.String()), nil
+func (status Status) MarshalText() ([]byte, error) {
+	return []byte(status.String()), nil
 }
 
-// UnmarshalText is the reverse of MarshalText.
-func (s *Status) UnmarshalText(text []byte) error {
-	for _, st := range []Status{StatusDown, StatusUp, StatusPending} {
-		if string(text) == st.String() {
-			*s = st
+func (status *Status) UnmarshalText(text []byte) error {
+	for _, candidate := range []Status{StatusDown, StatusUp, StatusPending} {
+		if string(text) == candidate.String() {
+			*status = candidate
 			return nil
 		}
 	}
 	return fmt.Errorf("unknown status %q", text)
 }
 
-// Heartbeat is the stored result of one check.
 type Heartbeat struct {
 	MonitorID int64
-	Time      time.Time // whole seconds, UTC
+	Time      time.Time
 	Status    Status
-	FailCount int    // failed checks in a row, including this one
-	LatencyMs *int64 // nil when the check got no answer
+	FailCount int
+	LatencyMs *int64
 	Message   string
 }
 
@@ -62,45 +58,41 @@ const heartbeatColumns = `monitor_id, time, status, fail_count, latency_ms, mess
 
 func scanHeartbeat(row scanner) (Heartbeat, error) {
 	var (
-		hb      Heartbeat
-		unix    int64
-		latency sql.NullInt64
-		message sql.NullString
+		heartbeat Heartbeat
+		unix      int64
+		latency   sql.NullInt64
+		message   sql.NullString
 	)
-	if err := row.Scan(&hb.MonitorID, &unix, &hb.Status, &hb.FailCount, &latency, &message); err != nil {
+	if err := row.Scan(&heartbeat.MonitorID, &unix, &heartbeat.Status, &heartbeat.FailCount, &latency, &message); err != nil {
 		return Heartbeat{}, err
 	}
-	hb.Time = fromUnix(unix)
+	heartbeat.Time = fromUnix(unix)
 	if latency.Valid {
-		hb.LatencyMs = &latency.Int64
+		heartbeat.LatencyMs = &latency.Int64
 	}
-	hb.Message = message.String
-	return hb, nil
+	heartbeat.Message = message.String
+	return heartbeat, nil
 }
 
-// InsertHeartbeat stores one check result.
-func (d *DB) InsertHeartbeat(ctx context.Context, hb Heartbeat) error {
-	_, err := d.ExecContext(ctx, `INSERT INTO heartbeat (`+heartbeatColumns+`) VALUES (?, ?, ?, ?, ?, ?)`,
-		hb.MonitorID, hb.Time.Unix(), hb.Status, hb.FailCount, hb.LatencyMs, nullString(hb.Message))
+func (database *DB) InsertHeartbeat(ctx context.Context, heartbeat Heartbeat) error {
+	_, err := database.ExecContext(ctx, `INSERT INTO heartbeat (`+heartbeatColumns+`) VALUES (?, ?, ?, ?, ?, ?)`,
+		heartbeat.MonitorID, heartbeat.Time.Unix(), heartbeat.Status, heartbeat.FailCount, heartbeat.LatencyMs, nullString(heartbeat.Message))
 	if err != nil {
 		return fmt.Errorf("insert heartbeat: %w", err)
 	}
 	return nil
 }
 
-// RecentHeartbeats returns the newest heartbeats of a monitor, oldest first.
-func (d *DB) RecentHeartbeats(ctx context.Context, monitorID int64, limit int) ([]Heartbeat, error) {
-	return d.Heartbeats(ctx, monitorID, time.Time{}, time.Time{}, limit)
+func (database *DB) RecentHeartbeats(ctx context.Context, monitorID int64, limit int) ([]Heartbeat, error) {
+	return database.Heartbeats(ctx, monitorID, time.Time{}, time.Time{}, limit)
 }
 
-// Heartbeats returns the newest `limit` heartbeats of a monitor between since
-// and until (both inclusive; a zero time means no bound), oldest first.
-func (d *DB) Heartbeats(ctx context.Context, monitorID int64, since, until time.Time, limit int) ([]Heartbeat, error) {
+func (database *DB) Heartbeats(ctx context.Context, monitorID int64, since, until time.Time, limit int) ([]Heartbeat, error) {
 	untilUnix := int64(math.MaxInt64)
 	if !until.IsZero() {
 		untilUnix = until.Unix()
 	}
-	beats, err := queryRows(ctx, d, scanHeartbeat, `
+	beats, err := queryRows(ctx, database, scanHeartbeat, `
 		SELECT `+heartbeatColumns+` FROM heartbeat
 		WHERE monitor_id = ? AND time BETWEEN ? AND ?
 		ORDER BY time DESC, rowid DESC
@@ -108,16 +100,13 @@ func (d *DB) Heartbeats(ctx context.Context, monitorID int64, since, until time.
 	if err != nil {
 		return nil, fmt.Errorf("list heartbeats of monitor %d: %w", monitorID, err)
 	}
-	slices.Reverse(beats) // oldest first
+	slices.Reverse(beats)
 	return beats, nil
 }
 
-// DownSince returns the start of a monitor's current outage: the first DOWN
-// heartbeat after the last heartbeat that was not DOWN. Call it only when the
-// latest heartbeat is DOWN. It returns the zero time if there is none.
-func (d *DB) DownSince(ctx context.Context, monitorID int64) (time.Time, error) {
+func (database *DB) DownSince(ctx context.Context, monitorID int64) (time.Time, error) {
 	var since sql.NullInt64
-	err := d.QueryRowContext(ctx, `
+	err := database.QueryRowContext(ctx, `
 		SELECT min(time) FROM heartbeat
 		WHERE monitor_id = ?1 AND status = 0
 		  AND time > coalesce((SELECT max(time) FROM heartbeat WHERE monitor_id = ?1 AND status != 0), -1)`,
@@ -125,16 +114,15 @@ func (d *DB) DownSince(ctx context.Context, monitorID int64) (time.Time, error) 
 	if err != nil {
 		return time.Time{}, fmt.Errorf("down since of monitor %d: %w", monitorID, err)
 	}
-	if t := fromUnixNull(since); t != nil {
-		return *t, nil
+	if start := fromUnixNull(since); start != nil {
+		return *start, nil
 	}
 	return time.Time{}, nil
 }
 
-// unixOrZero turns the zero time into 0 (the start of all stored data).
-func unixOrZero(t time.Time) int64 {
-	if t.IsZero() {
+func unixOrZero(moment time.Time) int64 {
+	if moment.IsZero() {
 		return 0
 	}
-	return t.Unix()
+	return moment.Unix()
 }

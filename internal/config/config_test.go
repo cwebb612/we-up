@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-func env(m map[string]string) func(string) string {
-	return func(k string) string { return m[k] }
+func env(values map[string]string) func(string) string {
+	return func(key string) string { return values[key] }
 }
 
 func TestLoadDefaults(t *testing.T) {
@@ -57,14 +57,14 @@ func TestLoadReportsAllErrors(t *testing.T) {
 }
 
 func TestLoadRejectsNonNumbers(t *testing.T) {
-	for _, tc := range []struct{ key, val string }{
+	for _, test := range []struct{ key, val string }{
 		{"WEUP_PORT", "abc"},
 		{"WEUP_PORT", "0"},
 		{"WEUP_RETENTION_DAYS", "-5"},
 		{"WEUP_RETENTION_DAYS", "1.5"},
 	} {
-		if _, err := Load(env(map[string]string{tc.key: tc.val})); err == nil {
-			t.Errorf("%s=%q: expected an error", tc.key, tc.val)
+		if _, err := Load(env(map[string]string{test.key: test.val})); err == nil {
+			t.Errorf("%s=%q: expected an error", test.key, test.val)
 		}
 	}
 }

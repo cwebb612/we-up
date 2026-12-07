@@ -54,7 +54,7 @@ everywhere that limit allows.
 | Passwords | `golang.org/x/crypto/bcrypt` | Standard, slow password hash |
 | Logging | `log/slog` | Stdlib |
 | Frontend | **Vue 3 + Vite + TypeScript**, plain CSS | Small |
-| Chart | `uPlot` (~45 KB) | Much smaller than Chart.js; one latency chart is all we need |
+| Chart | Plain SVG, no library | One line chart is all we need; the server sends at most 144 points |
 | UI routing | `vue-router` | Five screens |
 | Live updates | UI polls the API every 10 s | No event bus, no SSE, no WebSocket |
 | Packaging | One Dockerfile + `docker-compose.yml` | That is how it runs in the rack |
@@ -255,6 +255,7 @@ The full reference, with every field and response shape, is in [API.md](API.md).
 | DELETE | `/monitors/{id}` | Delete with its heartbeats |
 | GET | `/monitors/{id}/heartbeats` | Raw results. `?since=&until=&limit=` |
 | GET | `/monitors/{id}/stats` | Uptime % and avg latency for 24 h, 7 d, 30 d, 90 d |
+| GET | `/monitors/{id}/latency` | Average latency in 144 buckets over `?window=24h` or `7d` (the UI's chart) |
 | GET | `/monitors/{id}/outages` | DOWN periods: start, end (null if ongoing), duration, first error message. `?since=&limit=` |
 | GET | `/webhooks` · POST | List · create (write access: webhook URLs often contain tokens) |
 | PATCH · DELETE | `/webhooks/{id}` | Update · delete |
@@ -311,8 +312,8 @@ Five screens: monitor list on the left, detail on the right.
    beats), 24 h uptime. Summary counts at the top. On load it calls `/monitors`
    and `/heartbeats/recent`; every 10 s it calls `/monitors` and
    `/heartbeats/recent?since=<last beat time>`.
-3. **Monitor detail** — status, uptime 24 h/7 d/30 d/90 d, latency chart (uPlot,
-   24 h / 7 d toggle), cert expiry date, recent outages. Buttons: edit, pause/resume, delete.
+3. **Monitor detail** — status, uptime 24 h/7 d/30 d/90 d, latency chart (SVG,
+   24 h / 7 d toggle, from `/latency`), cert expiry date, recent outages. Buttons: edit, pause/resume, delete.
 4. **Add / edit monitor** — name, type, target, interval, timeout, retries; keyword and
    ignore TLS for HTTP.
 5. **Settings** — webhooks (add, edit, test, delete) and API keys (create, revoke).
@@ -388,7 +389,7 @@ we-up/
 │   ├── check/              # scheduler.go, state.go, http.go, tcp.go, ping.go
 │   ├── alert/              # queue + webhook sender
 │   └── api/                # handlers, auth middleware, SPA fallback to index.html
-├── ui/                     # Vue 3 + Vite app
+├── ui/                     # Vue 3 + Vite app (see "Web UI code" in CLAUDE.md)
 │   └── embed.go            # package ui: go:embed dist (go:embed cannot reach parent folders)
 ├── Dockerfile
 ├── docker-compose.yml

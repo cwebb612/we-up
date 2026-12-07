@@ -7,7 +7,6 @@ import (
 	"github.com/cwebb612/we-up/internal/db"
 )
 
-// webhookJSON never contains the secret, only whether there is one.
 type webhookJSON struct {
 	ID        int64     `json:"id"`
 	Name      string    `json:"name"`
@@ -17,12 +16,10 @@ type webhookJSON struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-func toWebhookJSON(wh db.Webhook) webhookJSON {
-	return webhookJSON{ID: wh.ID, Name: wh.Name, URL: wh.URL, HasSecret: wh.Secret != "", Active: wh.Active, CreatedAt: wh.CreatedAt}
+func toWebhookJSON(webhook db.Webhook) webhookJSON {
+	return webhookJSON{ID: webhook.ID, Name: webhook.Name, URL: webhook.URL, HasSecret: webhook.Secret != "", Active: webhook.Active, CreatedAt: webhook.CreatedAt}
 }
 
-// webhookInput is the body of POST and PATCH. A nil field is "not given".
-// Send "secret": "" to remove a secret.
 type webhookInput struct {
 	Name   *string `json:"name"`
 	URL    *string `json:"url"`
@@ -30,112 +27,108 @@ type webhookInput struct {
 	Active *bool   `json:"active"`
 }
 
-func (in webhookInput) applyTo(wh *db.Webhook) {
-	setTrimmed(&wh.Name, in.Name)
-	setTrimmed(&wh.URL, in.URL)
-	set(&wh.Secret, in.Secret)
-	set(&wh.Active, in.Active)
+func (in webhookInput) applyTo(webhook *db.Webhook) {
+	setTrimmed(&webhook.Name, in.Name)
+	setTrimmed(&webhook.URL, in.URL)
+	set(&webhook.Secret, in.Secret)
+	set(&webhook.Active, in.Active)
 }
 
-func validateWebhook(wh db.Webhook) string {
-	if msg := validName(wh.Name); msg != "" {
-		return msg
+func validateWebhook(webhook db.Webhook) string {
+	if message := validName(webhook.Name); message != "" {
+		return message
 	}
-	if !isHTTPURL(wh.URL) {
+	if !isHTTPURL(webhook.URL) {
 		return "url: must be an http:// or https:// URL"
 	}
-	if len(wh.Secret) > 256 {
+	if len(webhook.Secret) > 256 {
 		return "secret: must be at most 256 bytes"
 	}
 	return ""
 }
 
-func (s *server) listWebhooks(w http.ResponseWriter, r *http.Request) {
-	hooks, err := s.db.ListWebhooks(r.Context())
+func (api *server) listWebhooks(writer http.ResponseWriter, request *http.Request) {
+	webhooks, err := api.db.ListWebhooks(request.Context())
 	if err != nil {
-		s.serverError(w, r, err)
+		api.serverError(writer, request, err)
 		return
 	}
-	writeData(w, http.StatusOK, mapSlice(hooks, toWebhookJSON))
+	writeData(writer, http.StatusOK, mapSlice(webhooks, toWebhookJSON))
 }
 
-func (s *server) createWebhook(w http.ResponseWriter, r *http.Request) {
+func (api *server) createWebhook(writer http.ResponseWriter, request *http.Request) {
 	var in webhookInput
-	if !readJSON(w, r, &in) {
+	if !readJSON(writer, request, &in) {
 		return
 	}
-	wh := db.Webhook{Active: true}
-	in.applyTo(&wh)
-	if msg := validateWebhook(wh); msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
+	webhook := db.Webhook{Active: true}
+	in.applyTo(&webhook)
+	if message := validateWebhook(webhook); message != "" {
+		writeError(writer, http.StatusBadRequest, message)
 		return
 	}
-	wh, err := s.db.CreateWebhook(r.Context(), wh)
+	webhook, err := api.db.CreateWebhook(request.Context(), webhook)
 	if err != nil {
-		s.serverError(w, r, err)
+		api.serverError(writer, request, err)
 		return
 	}
-	writeData(w, http.StatusCreated, toWebhookJSON(wh))
+	writeData(writer, http.StatusCreated, toWebhookJSON(webhook))
 }
 
-func (s *server) updateWebhook(w http.ResponseWriter, r *http.Request) {
-	wh, ok := s.loadWebhook(w, r)
+func (api *server) updateWebhook(writer http.ResponseWriter, request *http.Request) {
+	webhook, ok := api.loadWebhook(writer, request)
 	if !ok {
 		return
 	}
 	var in webhookInput
-	if !readJSON(w, r, &in) {
+	if !readJSON(writer, request, &in) {
 		return
 	}
-	in.applyTo(&wh)
-	if msg := validateWebhook(wh); msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
+	in.applyTo(&webhook)
+	if message := validateWebhook(webhook); message != "" {
+		writeError(writer, http.StatusBadRequest, message)
 		return
 	}
-	if err := s.db.UpdateWebhook(r.Context(), wh); err != nil {
-		s.dbError(w, r, err, "webhook", wh.ID)
+	if err := api.db.UpdateWebhook(request.Context(), webhook); err != nil {
+		api.dbError(writer, request, err, "webhook", webhook.ID)
 		return
 	}
-	writeData(w, http.StatusOK, toWebhookJSON(wh))
+	writeData(writer, http.StatusOK, toWebhookJSON(webhook))
 }
 
-func (s *server) deleteWebhook(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+func (api *server) deleteWebhook(writer http.ResponseWriter, request *http.Request) {
+	id, ok := pathID(writer, request)
 	if !ok {
 		return
 	}
-	if err := s.db.DeleteWebhook(r.Context(), id); err != nil {
-		s.dbError(w, r, err, "webhook", id)
+	if err := api.db.DeleteWebhook(request.Context(), id); err != nil {
+		api.dbError(writer, request, err, "webhook", id)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writer.WriteHeader(http.StatusNoContent)
 }
 
-// testWebhook sends one test alert now and reports the result. A failure
-// is 502 with the reason, for example "webhook answered 404 Not Found".
-func (s *server) testWebhook(w http.ResponseWriter, r *http.Request) {
-	wh, ok := s.loadWebhook(w, r)
+func (api *server) testWebhook(writer http.ResponseWriter, request *http.Request) {
+	webhook, ok := api.loadWebhook(writer, request)
 	if !ok {
 		return
 	}
-	if err := s.alerts.Test(r.Context(), wh); err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+	if err := api.alerts.Test(request.Context(), webhook); err != nil {
+		writeError(writer, http.StatusBadGateway, err.Error())
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writer.WriteHeader(http.StatusNoContent)
 }
 
-// loadWebhook reads the webhook named by {id}. On failure it writes the
-// error response and returns false.
-func (s *server) loadWebhook(w http.ResponseWriter, r *http.Request) (db.Webhook, bool) {
-	id, ok := pathID(w, r)
+func (api *server) loadWebhook(writer http.ResponseWriter, request *http.Request) (db.Webhook, bool) {
+	id, ok := pathID(writer, request)
 	if !ok {
 		return db.Webhook{}, false
 	}
-	wh, err := s.db.GetWebhook(r.Context(), id)
+	webhook, err := api.db.GetWebhook(request.Context(), id)
 	if err != nil {
-		s.dbError(w, r, err, "webhook", id)
+		api.dbError(writer, request, err, "webhook", id)
 		return db.Webhook{}, false
 	}
-	return wh, true
+	return webhook, true
 }

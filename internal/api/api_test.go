@@ -20,7 +20,6 @@ import (
 	"github.com/cwebb612/we-up/internal/db"
 )
 
-// fakeChecks records what the API asks of the scheduler.
 type fakeChecks struct {
 	mu      sync.Mutex
 	set     []db.Monitor
@@ -29,27 +28,27 @@ type fakeChecks struct {
 	recent  map[int64][]db.Heartbeat
 }
 
-func (f *fakeChecks) Set(m db.Monitor) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.set = append(f.set, m)
+func (fake *fakeChecks) Set(monitor db.Monitor) error {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	fake.set = append(fake.set, monitor)
 	return nil
 }
 
-func (f *fakeChecks) Remove(id int64) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.removed = append(f.removed, id)
+func (fake *fakeChecks) Remove(id int64) {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	fake.removed = append(fake.removed, id)
 }
 
-func (f *fakeChecks) Latest() map[int64]db.Heartbeat { return f.latest }
+func (fake *fakeChecks) Latest() map[int64]db.Heartbeat { return fake.latest }
 
-func (f *fakeChecks) Recent(since time.Time) map[int64][]db.Heartbeat {
+func (fake *fakeChecks) Recent(since time.Time) map[int64][]db.Heartbeat {
 	out := map[int64][]db.Heartbeat{}
-	for id, beats := range f.recent {
-		for _, hb := range beats {
-			if hb.Time.After(since) {
-				out[id] = append(out[id], hb)
+	for id, beats := range fake.recent {
+		for _, heartbeat := range beats {
+			if heartbeat.Time.After(since) {
+				out[id] = append(out[id], heartbeat)
 			}
 		}
 	}
@@ -59,7 +58,7 @@ func (f *fakeChecks) Recent(since time.Time) map[int64][]db.Heartbeat {
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
 func TestMain(m *testing.M) {
-	bcryptCost = bcrypt.MinCost // real cost makes every login take ~100 ms
+	bcryptCost = bcrypt.MinCost
 	os.Exit(m.Run())
 }
 
@@ -70,7 +69,6 @@ var builtUI = fstest.MapFS{
 	"assets/app-abc.css": {Data: []byte("body{}")},
 }
 
-// testAPI is the real handler over a real SQLite file in a temp dir.
 type testAPI struct {
 	t      *testing.T
 	h      http.Handler
@@ -84,103 +82,98 @@ func newTestAPI(t *testing.T) *testAPI {
 
 func newTestAPIWithUI(t *testing.T, ui fstest.MapFS) *testAPI {
 	t.Helper()
-	d, err := db.Open(context.Background(), t.TempDir())
+	database, err := db.Open(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { d.Close() })
+	t.Cleanup(func() { database.Close() })
 	checks := &fakeChecks{latest: map[int64]db.Heartbeat{}}
-	alerts := alert.New(d, alert.Options{Logger: quiet, UserAgent: "we-up/test"})
+	alerts := alert.New(database, alert.Options{Logger: quiet, UserAgent: "we-up/test"})
 	alerts.Start(context.Background())
 	t.Cleanup(alerts.Stop)
-	h := New(Options{DB: d, Checks: checks, Alerts: alerts, UI: ui, Logger: quiet})
-	return &testAPI{t: t, h: h, db: d, checks: checks}
+	handler := New(Options{DB: database, Checks: checks, Alerts: alerts, UI: ui, Logger: quiet})
+	return &testAPI{t: t, h: handler, db: database, checks: checks}
 }
 
-// auth adds credentials to a request: a session cookie or an API key.
 type auth func(*http.Request)
 
-func session(c *http.Cookie) auth { return func(r *http.Request) { r.AddCookie(c) } }
+func session(cookie *http.Cookie) auth {
+	return func(request *http.Request) { request.AddCookie(cookie) }
+}
 func bearer(key string) auth {
-	return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+key) }
+	return func(request *http.Request) { request.Header.Set("Authorization", "Bearer "+key) }
 }
 
-// do sends a request. A non-nil body is sent as JSON.
-func (a *testAPI) do(method, path string, body any, auths ...auth) *httptest.ResponseRecorder {
-	a.t.Helper()
+func (app *testAPI) do(method, path string, body any, auths ...auth) *httptest.ResponseRecorder {
+	app.t.Helper()
 	var reader io.Reader
 	if body != nil {
-		b, err := json.Marshal(body)
+		encoded, err := json.Marshal(body)
 		if err != nil {
-			a.t.Fatal(err)
+			app.t.Fatal(err)
 		}
-		reader = bytes.NewReader(b)
+		reader = bytes.NewReader(encoded)
 	}
-	req := httptest.NewRequest(method, path, reader)
+	request := httptest.NewRequest(method, path, reader)
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Content-Type", "application/json")
 	}
 	for _, add := range auths {
-		add(req)
+		add(request)
 	}
-	rec := httptest.NewRecorder()
-	a.h.ServeHTTP(rec, req)
-	return rec
+	recorder := httptest.NewRecorder()
+	app.h.ServeHTTP(recorder, request)
+	return recorder
 }
 
-// expect checks the status code and decodes {"data": ...} into a T.
-func expect[T any](t *testing.T, rec *httptest.ResponseRecorder, code int) T {
+func expect[T any](t *testing.T, recorder *httptest.ResponseRecorder, code int) T {
 	t.Helper()
-	if rec.Code != code {
-		t.Fatalf("status %d, want %d; body: %s", rec.Code, code, rec.Body.String())
+	if recorder.Code != code {
+		t.Fatalf("status %d, want %d; body: %s", recorder.Code, code, recorder.Body.String())
 	}
 	var body struct{ Data T }
-	if rec.Body.Len() > 0 {
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-			t.Fatalf("decode %s: %v", rec.Body.String(), err)
+	if recorder.Body.Len() > 0 {
+		if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode %s: %v", recorder.Body.String(), err)
 		}
 	}
 	return body.Data
 }
 
-// errorOf returns the "error" message of a response.
-func errorOf(t *testing.T, rec *httptest.ResponseRecorder) string {
+func errorOf(t *testing.T, recorder *httptest.ResponseRecorder) string {
 	t.Helper()
 	var body struct{ Error string }
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode %s: %v", rec.Body.String(), err)
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %s: %v", recorder.Body.String(), err)
 	}
 	return body.Error
 }
 
-// setup creates the admin account and returns its session cookie.
-func (a *testAPI) setup() *http.Cookie {
-	a.t.Helper()
-	rec := a.do("POST", "/api/v1/auth/setup", credentials{"admin", "correct horse"})
-	expect[any](a.t, rec, http.StatusCreated)
-	return sessionFrom(a.t, rec)
+func (app *testAPI) setup() *http.Cookie {
+	app.t.Helper()
+	recorder := app.do("POST", "/api/v1/auth/setup", credentials{"admin", "correct horse"})
+	expect[any](app.t, recorder, http.StatusCreated)
+	return sessionFrom(app.t, recorder)
 }
 
-func sessionFrom(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
+func sessionFrom(t *testing.T, recorder *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
-	for _, c := range rec.Result().Cookies() {
-		if c.Name == sessionCookie && c.Value != "" {
-			return c
+	for _, cookie := range recorder.Result().Cookies() {
+		if cookie.Name == sessionCookie && cookie.Value != "" {
+			return cookie
 		}
 	}
 	t.Fatal("no session cookie in the response")
 	return nil
 }
 
-// newKey creates an API key through the API and returns the full key.
-func (a *testAPI) newKey(cookie *http.Cookie, readOnly bool) string {
-	a.t.Helper()
-	k := expect[apiKeyJSON](a.t, a.do("POST", "/api/v1/api-keys", map[string]any{"name": "script", "read_only": readOnly}, session(cookie)), http.StatusCreated)
-	return k.Key
+func (app *testAPI) newKey(cookie *http.Cookie, readOnly bool) string {
+	app.t.Helper()
+	key := expect[apiKeyJSON](app.t, app.do("POST", "/api/v1/api-keys", map[string]any{"name": "script", "read_only": readOnly}, session(cookie)), http.StatusCreated)
+	return key.Key
 }
 
-// createMonitor creates a monitor through the API.
-func (a *testAPI) createMonitor(cookie *http.Cookie, body map[string]any) monitorJSON {
-	a.t.Helper()
-	return expect[monitorJSON](a.t, a.do("POST", "/api/v1/monitors", body, session(cookie)), http.StatusCreated)
+func (app *testAPI) createMonitor(cookie *http.Cookie, body map[string]any) monitorJSON {
+	app.t.Helper()
+	return expect[monitorJSON](app.t, app.do("POST", "/api/v1/monitors", body, session(cookie)), http.StatusCreated)
 }

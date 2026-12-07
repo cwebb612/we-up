@@ -18,22 +18,22 @@ import (
 
 func freePort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	defer listener.Close()
+	return listener.Addr().(*net.TCPAddr).Port
 }
 
 func TestServeStartsAndStopsCleanly(t *testing.T) {
 	dir := t.TempDir()
 	port := freePort(t)
-	cfg, err := config.Load(func(k string) string {
+	cfg, err := config.Load(func(key string) string {
 		return map[string]string{
 			"WEUP_PORT":     strconv.Itoa(port),
 			"WEUP_DATA_DIR": dir,
-		}[k]
+		}[key]
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -70,12 +70,12 @@ func TestServeStartsAndStopsCleanly(t *testing.T) {
 }
 
 func TestServeFailsOnBusyPort(t *testing.T) {
-	ln, err := net.Listen("tcp", ":0")
+	listener, err := net.Listen("tcp", ":0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
-	cfg := config.Config{Port: ln.Addr().(*net.TCPAddr).Port, DataDir: t.TempDir(), RetentionDays: 90}
+	defer listener.Close()
+	cfg := config.Config{Port: listener.Addr().(*net.TCPAddr).Port, DataDir: t.TempDir(), RetentionDays: 90}
 
 	err = serve(context.Background(), cfg, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "listen") {
@@ -87,13 +87,13 @@ func TestRunCommands(t *testing.T) {
 	noEnv := func(string) string { return "" }
 
 	var out bytes.Buffer
-	badLevel := func(k string) string {
-		if k == "WEUP_LOG_LEVEL" {
+	badLevel := func(key string) string {
+		if key == "WEUP_LOG_LEVEL" {
 			return "loud"
 		}
 		return ""
 	}
-	if err := run([]string{"version"}, badLevel, &out, io.Discard); err != nil { // needs no config
+	if err := run([]string{"version"}, badLevel, &out, io.Discard); err != nil {
 		t.Fatalf("version: %v", err)
 	}
 	if !strings.HasPrefix(out.String(), "we-up ") {
@@ -104,8 +104,8 @@ func TestRunCommands(t *testing.T) {
 		t.Error("unknown command: want error")
 	}
 
-	badEnv := func(k string) string {
-		if k == "WEUP_PORT" {
+	badEnv := func(key string) string {
+		if key == "WEUP_PORT" {
 			return "nope"
 		}
 		return ""
@@ -114,10 +114,9 @@ func TestRunCommands(t *testing.T) {
 		t.Errorf("bad config: err = %v, want WEUP_PORT error", err)
 	}
 
-	// Nothing listens on this port, so healthcheck must fail.
 	port := strconv.Itoa(freePort(t))
-	portEnv := func(k string) string {
-		if k == "WEUP_PORT" {
+	portEnv := func(key string) string {
+		if key == "WEUP_PORT" {
 			return port
 		}
 		return ""

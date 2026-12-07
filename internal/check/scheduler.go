@@ -12,160 +12,141 @@ import (
 	"github.com/cwebb612/we-up/internal/db"
 )
 
-// historySize is how many recent heartbeats per monitor stay in memory for
-// the dashboard's heartbeat bars.
 const historySize = 100
 
-// Event is something that should send an alert.
 type Event struct {
 	Kind      EventKind
-	Monitor   db.Monitor   // as it was at the event, with its certificate fields
-	Heartbeat db.Heartbeat // the check that caused the event
-	DownSince time.Time    // EventDown and EventUp: start of the outage (its first DOWN heartbeat)
+	Monitor   db.Monitor
+	Heartbeat db.Heartbeat
+	DownSince time.Time
 }
 
-// Options configures a Scheduler.
 type Options struct {
 	Logger        *slog.Logger
-	UserAgent     string // sent by HTTP checks, e.g. "we-up/v1.0.0"
-	RetentionDays int    // delete heartbeats older than this; 0 disables cleanup
-	// OnEvent is called for every Event, from the monitor's own
-	// goroutine. It must return quickly (queue the work, do not send).
-	OnEvent func(Event)
-	// Checkers replaces the built-in checkers. Tests use it.
+	UserAgent     string
+	RetentionDays int
+	// OnEvent runs on the monitor's own goroutine: it must only queue work.
+	OnEvent  func(Event)
 	Checkers map[string]Checker
 }
 
-// Scheduler runs one goroutine per active monitor, plus the daily
-// heartbeat cleanup.
 type Scheduler struct {
 	db            *db.DB
 	log           *slog.Logger
 	checkers      map[string]Checker
 	onEvent       func(Event)
 	retentionDays int
-	startJitter   time.Duration // spreads first checks so they do not all run at once
+	startJitter   time.Duration
+	goroutines    sync.WaitGroup
 
-	wg sync.WaitGroup // every goroutine the scheduler started
-
-	mu      sync.Mutex // guards the fields below
+	// mutex guards the fields below.
+	mutex   sync.Mutex
 	ctx     context.Context
 	cancel  context.CancelFunc
-	running map[int64]context.CancelFunc // stops a monitor's goroutine
-	history map[int64][]db.Heartbeat     // newest last
+	running map[int64]context.CancelFunc
+	history map[int64][]db.Heartbeat
 }
 
-// New returns a Scheduler. Call Start to begin checking.
-func New(database *db.DB, opts Options) *Scheduler {
-	s := &Scheduler{
+func New(database *db.DB, options Options) *Scheduler {
+	scheduler := &Scheduler{
 		db:            database,
-		log:           opts.Logger,
-		checkers:      opts.Checkers,
-		onEvent:       opts.OnEvent,
-		retentionDays: opts.RetentionDays,
+		log:           options.Logger,
+		checkers:      options.Checkers,
+		onEvent:       options.OnEvent,
+		retentionDays: options.RetentionDays,
 		startJitter:   time.Second,
 		running:       make(map[int64]context.CancelFunc),
 		history:       make(map[int64][]db.Heartbeat),
 	}
-	if s.log == nil {
-		s.log = slog.Default()
+	if scheduler.log == nil {
+		scheduler.log = slog.Default()
 	}
-	if s.checkers == nil {
-		s.checkers = defaultCheckers(opts.UserAgent)
+	if scheduler.checkers == nil {
+		scheduler.checkers = defaultCheckers(options.UserAgent)
 	}
-	if s.onEvent == nil {
-		s.onEvent = func(Event) {}
+	if scheduler.onEvent == nil {
+		scheduler.onEvent = func(Event) {}
 	}
-	return s
+	return scheduler
 }
 
-// Start loads every active monitor and starts checking it. Everything stops
-// when ctx is cancelled or Stop is called.
-func (s *Scheduler) Start(ctx context.Context) error {
-	monitors, err := s.db.ListActiveMonitors(ctx)
+func (scheduler *Scheduler) Start(ctx context.Context) error {
+	monitors, err := scheduler.db.ListActiveMonitors(ctx)
 	if err != nil {
 		return err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ctx != nil {
+	scheduler.mutex.Lock()
+	defer scheduler.mutex.Unlock()
+	if scheduler.ctx != nil {
 		return errors.New("scheduler already started")
 	}
-	s.ctx, s.cancel = context.WithCancel(ctx)
+	scheduler.ctx, scheduler.cancel = context.WithCancel(ctx)
 
-	for _, m := range monitors {
-		if err := s.startLocked(m); err != nil {
+	for _, monitor := range monitors {
+		if err := scheduler.startLocked(monitor); err != nil {
 			return err
 		}
 	}
-	if s.retentionDays > 0 {
-		ctx := s.ctx
-		s.wg.Go(func() { s.db.RunRetention(ctx, s.retentionDays, s.log) })
+	if scheduler.retentionDays > 0 {
+		ctx := scheduler.ctx
+		scheduler.goroutines.Go(func() { scheduler.db.RunRetention(ctx, scheduler.retentionDays, scheduler.log) })
 	}
-	s.log.Info("scheduler started", "monitors", len(monitors))
+	scheduler.log.Info("scheduler started", "monitors", len(monitors))
 	return nil
 }
 
-// Set starts, restarts, or stops checks for m after it is created or changed.
-// A paused monitor (Active = false) stops but keeps its recent heartbeats.
-func (s *Scheduler) Set(m db.Monitor) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ctx == nil {
+func (scheduler *Scheduler) Set(monitor db.Monitor) error {
+	scheduler.mutex.Lock()
+	defer scheduler.mutex.Unlock()
+	if scheduler.ctx == nil {
 		return errors.New("scheduler not started")
 	}
-	s.stopLocked(m.ID)
-	if !m.Active {
+	scheduler.stopLocked(monitor.ID)
+	if !monitor.Active {
 		return nil
 	}
-	return s.startLocked(m)
+	return scheduler.startLocked(monitor)
 }
 
-// Remove stops checks for a deleted monitor and forgets its heartbeats.
-func (s *Scheduler) Remove(id int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.stopLocked(id)
-	delete(s.history, id)
+func (scheduler *Scheduler) Remove(id int64) {
+	scheduler.mutex.Lock()
+	defer scheduler.mutex.Unlock()
+	scheduler.stopLocked(id)
+	delete(scheduler.history, id)
 }
 
-// Stop stops everything and waits until running checks have finished, so
-// the database can be closed safely afterwards.
-func (s *Scheduler) Stop() {
-	s.mu.Lock()
-	if s.cancel != nil {
-		s.cancel()
+func (scheduler *Scheduler) Stop() {
+	scheduler.mutex.Lock()
+	if scheduler.cancel != nil {
+		scheduler.cancel()
 	}
-	clear(s.running)
-	s.mu.Unlock()
-	s.wg.Wait()
+	clear(scheduler.running)
+	scheduler.mutex.Unlock()
+	scheduler.goroutines.Wait()
 }
 
-// Recent returns, for each monitor, its in-memory heartbeats newer than
-// since (oldest first). Pass the zero time to get all of them.
-func (s *Scheduler) Recent(since time.Time) map[int64][]db.Heartbeat {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (scheduler *Scheduler) Recent(since time.Time) map[int64][]db.Heartbeat {
+	scheduler.mutex.Lock()
+	defer scheduler.mutex.Unlock()
 
-	out := make(map[int64][]db.Heartbeat, len(s.history))
-	for id, beats := range s.history {
-		for _, hb := range beats {
-			if hb.Time.After(since) {
-				out[id] = append(out[id], hb)
+	out := make(map[int64][]db.Heartbeat, len(scheduler.history))
+	for id, beats := range scheduler.history {
+		for _, heartbeat := range beats {
+			if heartbeat.Time.After(since) {
+				out[id] = append(out[id], heartbeat)
 			}
 		}
 	}
 	return out
 }
 
-// Latest returns the newest in-memory heartbeat of each monitor.
-func (s *Scheduler) Latest() map[int64]db.Heartbeat {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (scheduler *Scheduler) Latest() map[int64]db.Heartbeat {
+	scheduler.mutex.Lock()
+	defer scheduler.mutex.Unlock()
 
-	out := make(map[int64]db.Heartbeat, len(s.history))
-	for id, beats := range s.history {
+	out := make(map[int64]db.Heartbeat, len(scheduler.history))
+	for id, beats := range scheduler.history {
 		if len(beats) > 0 {
 			out[id] = beats[len(beats)-1]
 		}
@@ -173,144 +154,130 @@ func (s *Scheduler) Latest() map[int64]db.Heartbeat {
 	return out
 }
 
-// startLocked restores m's state from the database and starts its
-// goroutine. The caller holds mu.
-func (s *Scheduler) startLocked(m db.Monitor) error {
-	recent, err := s.db.RecentHeartbeats(s.ctx, m.ID, historySize)
+func (scheduler *Scheduler) startLocked(monitor db.Monitor) error {
+	recent, err := scheduler.db.RecentHeartbeats(scheduler.ctx, monitor.ID, historySize)
 	if err != nil {
-		return fmt.Errorf("monitor %d: %w", m.ID, err)
+		return fmt.Errorf("monitor %d: %w", monitor.ID, err)
 	}
 
-	// Continue where the last run stopped, so a restart neither resets the
-	// retry count nor hides an outage that is still going on.
-	st := initialState
+	current := initialState
 	var downSince time.Time
 	if len(recent) > 0 {
 		last := recent[len(recent)-1]
-		st = state{status: last.Status, failCount: last.FailCount}
+		current = state{status: last.Status, failCount: last.FailCount}
 		if last.Status == db.StatusDown {
-			if downSince, err = s.db.DownSince(s.ctx, m.ID); err != nil {
-				return fmt.Errorf("monitor %d: %w", m.ID, err)
+			if downSince, err = scheduler.db.DownSince(scheduler.ctx, monitor.ID); err != nil {
+				return fmt.Errorf("monitor %d: %w", monitor.ID, err)
 			}
 		}
 	}
-	s.history[m.ID] = recent
+	scheduler.history[monitor.ID] = recent
 
-	ctx, cancel := context.WithCancel(s.ctx)
-	s.running[m.ID] = cancel
-	s.wg.Go(func() { s.run(ctx, m, st, downSince) })
+	ctx, cancel := context.WithCancel(scheduler.ctx)
+	scheduler.running[monitor.ID] = cancel
+	scheduler.goroutines.Go(func() { scheduler.run(ctx, monitor, current, downSince) })
 	return nil
 }
 
-// stopLocked stops m's goroutine. It does not wait: a check that is still
-// running sees its context end and records nothing. The caller holds mu.
-func (s *Scheduler) stopLocked(id int64) {
-	if cancel, ok := s.running[id]; ok {
+// stopLocked does not wait: a check that is still running sees its context
+// end and records nothing.
+func (scheduler *Scheduler) stopLocked(id int64) {
+	if cancel, ok := scheduler.running[id]; ok {
 		cancel()
-		delete(s.running, id)
+		delete(scheduler.running, id)
 	}
 }
 
-// run checks m until ctx ends. The next check starts one interval after the
-// previous one finished, so checks of one monitor never overlap.
-func (s *Scheduler) run(ctx context.Context, m db.Monitor, st state, downSince time.Time) {
-	if s.startJitter > 0 && !sleep(ctx, rand.N(s.startJitter)) {
+func (scheduler *Scheduler) run(ctx context.Context, monitor db.Monitor, current state, downSince time.Time) {
+	if scheduler.startJitter > 0 && !sleep(ctx, rand.N(scheduler.startJitter)) {
 		return
 	}
 	for {
-		st, downSince = s.checkOnce(ctx, &m, st, downSince)
-		if !sleep(ctx, m.Interval) {
+		current, downSince = scheduler.checkOnce(ctx, &monitor, current, downSince)
+		if !sleep(ctx, monitor.Interval) {
 			return
 		}
 	}
 }
 
-// checkOnce runs one check, stores the heartbeat, and reports a status
-// change. It returns the new state and the outage start time.
-func (s *Scheduler) checkOnce(ctx context.Context, m *db.Monitor, st state, downSince time.Time) (state, time.Time) {
-	res := s.runChecker(ctx, *m)
-	if ctx.Err() != nil {
-		return st, downSince // the monitor was stopped: the result is not real
+func (scheduler *Scheduler) checkOnce(ctx context.Context, monitor *db.Monitor, current state, downSince time.Time) (state, time.Time) {
+	result := scheduler.runChecker(ctx, *monitor)
+	monitorWasStopped := ctx.Err() != nil
+	if monitorWasStopped {
+		return current, downSince
 	}
 
-	st, event := next(st, res.OK, m.Retries)
-	hb := db.Heartbeat{
-		MonitorID: m.ID,
+	current, event := next(current, result.OK, monitor.Retries)
+	heartbeat := db.Heartbeat{
+		MonitorID: monitor.ID,
 		Time:      time.Now().UTC().Truncate(time.Second),
-		Status:    st.status,
-		FailCount: st.failCount,
-		LatencyMs: latencyMs(res.Latency),
-		Message:   res.Message,
+		Status:    current.status,
+		FailCount: current.failCount,
+		LatencyMs: latencyMs(result.Latency),
+		Message:   result.Message,
 	}
-	if err := s.db.InsertHeartbeat(ctx, hb); err != nil {
-		s.log.Error("save heartbeat", "monitor", m.Name, "err", err)
+	if err := scheduler.db.InsertHeartbeat(ctx, heartbeat); err != nil {
+		scheduler.log.Error("save heartbeat", "monitor", monitor.Name, "err", err)
 	}
-	s.remember(ctx, hb)
-	s.checkCert(ctx, m, res.CertExpiresAt, hb)
+	scheduler.remember(ctx, heartbeat)
+	scheduler.checkCert(ctx, monitor, result.CertExpiresAt, heartbeat)
 
 	switch event {
 	case EventDown:
-		downSince = hb.Time
-		s.log.Warn("monitor down", "monitor", m.Name, "message", hb.Message)
-		s.onEvent(Event{Kind: event, Monitor: *m, Heartbeat: hb, DownSince: downSince})
+		downSince = heartbeat.Time
+		scheduler.log.Warn("monitor down", "monitor", monitor.Name, "message", heartbeat.Message)
+		scheduler.onEvent(Event{Kind: event, Monitor: *monitor, Heartbeat: heartbeat, DownSince: downSince})
 	case EventUp:
-		s.log.Info("monitor up", "monitor", m.Name, "down_for", hb.Time.Sub(downSince))
-		s.onEvent(Event{Kind: event, Monitor: *m, Heartbeat: hb, DownSince: downSince})
+		scheduler.log.Info("monitor up", "monitor", monitor.Name, "down_for", heartbeat.Time.Sub(downSince))
+		scheduler.onEvent(Event{Kind: event, Monitor: *monitor, Heartbeat: heartbeat, DownSince: downSince})
 		downSince = time.Time{}
 	}
-	return st, downSince
+	return current, downSince
 }
 
-// runChecker runs the checker for m's type with m's timeout.
-func (s *Scheduler) runChecker(ctx context.Context, m db.Monitor) Result {
-	checker, ok := s.checkers[m.Type]
+func (scheduler *Scheduler) runChecker(ctx context.Context, monitor db.Monitor) Result {
+	checker, ok := scheduler.checkers[monitor.Type]
 	if !ok {
-		return Result{Message: fmt.Sprintf("unknown monitor type %q", m.Type)}
+		return Result{Message: fmt.Sprintf("unknown monitor type %q", monitor.Type)}
 	}
 
-	checkCtx, cancel := context.WithTimeout(ctx, m.Timeout)
+	checkCtx, cancel := context.WithTimeout(ctx, monitor.Timeout)
 	defer cancel()
-	res := checker.Check(checkCtx, m)
-	if !res.OK && errors.Is(checkCtx.Err(), context.DeadlineExceeded) {
-		res.Message = "timed out after " + m.Timeout.String()
+	result := checker.Check(checkCtx, monitor)
+	if !result.OK && errors.Is(checkCtx.Err(), context.DeadlineExceeded) {
+		result.Message = "timed out after " + monitor.Timeout.String()
 	}
-	return res
+	return result
 }
 
-// remember adds hb to the in-memory history, keeping the newest historySize.
-// It does nothing if the monitor was stopped (ctx ended) in the meantime,
-// so a removed monitor does not come back.
-func (s *Scheduler) remember(ctx context.Context, hb db.Heartbeat) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if ctx.Err() != nil {
+func (scheduler *Scheduler) remember(ctx context.Context, heartbeat db.Heartbeat) {
+	scheduler.mutex.Lock()
+	defer scheduler.mutex.Unlock()
+	monitorWasRemoved := ctx.Err() != nil
+	if monitorWasRemoved {
 		return
 	}
-	beats := append(s.history[hb.MonitorID], hb)
+	beats := append(scheduler.history[heartbeat.MonitorID], heartbeat)
 	if len(beats) > historySize {
 		beats = beats[len(beats)-historySize:]
 	}
-	s.history[hb.MonitorID] = beats
+	scheduler.history[heartbeat.MonitorID] = beats
 }
 
-// latencyMs rounds a latency to whole milliseconds. It returns nil when the
-// check got no answer (latency 0).
 func latencyMs(latency time.Duration) *int64 {
 	if latency <= 0 {
 		return nil
 	}
-	ms := latency.Round(time.Millisecond).Milliseconds()
-	return &ms
+	return new(latency.Round(time.Millisecond).Milliseconds())
 }
 
-// sleep waits for d or until ctx ends. It returns false if ctx ended.
-func sleep(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
+func sleep(ctx context.Context, duration time.Duration) bool {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return false
-	case <-t.C:
+	case <-timer.C:
 		return true
 	}
 }

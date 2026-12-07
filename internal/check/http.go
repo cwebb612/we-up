@@ -16,15 +16,13 @@ import (
 
 const (
 	maxRedirects = 5
-	maxBodyBytes = 1 << 20 // keyword search reads at most 1 MB
+	maxBodyBytes = 1 << 20
 )
 
-// httpChecker sends GET to the monitor's URL. The check passes when the final
-// status is 200-399 and, if a keyword is set, the body contains it.
 type httpChecker struct {
 	userAgent string
-	strict    *http.Client // verifies TLS certificates
-	insecure  *http.Client // for monitors with "ignore TLS errors"
+	strict    *http.Client
+	insecure  *http.Client
 }
 
 func newHTTPChecker(userAgent string) *httpChecker {
@@ -37,14 +35,12 @@ func newHTTPChecker(userAgent string) *httpChecker {
 
 func newHTTPClient(skipVerify bool) *http.Client {
 	transport := &http.Transport{
-		// A new connection for every check measures the real time to
-		// connect and avoids idle sockets for every monitored host.
+		// A new connection per check, so latency includes connecting and a
+		// server that stopped accepting connections is noticed.
 		DisableKeepAlives: true,
-		// Proxies are not supported: checks go straight to the target.
-		Proxy: nil,
-		TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: skipVerify, //nolint:gosec // opt-in per monitor
-		},
+		// Check the target directly, even when HTTP_PROXY is set.
+		Proxy:             nil,
+		TLSClientConfig:   &tls.Config{InsecureSkipVerify: skipVerify},
 		ForceAttemptHTTP2: true,
 	}
 	return &http.Client{
@@ -58,64 +54,54 @@ func newHTTPClient(skipVerify bool) *http.Client {
 	}
 }
 
-func (c *httpChecker) Check(ctx context.Context, m db.Monitor) Result {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.Target, nil)
+func (checker *httpChecker) Check(ctx context.Context, monitor db.Monitor) Result {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, monitor.Target, nil)
 	if err != nil {
 		return Result{Message: "invalid URL: " + err.Error()}
 	}
-	req.Header.Set("User-Agent", c.userAgent)
+	request.Header.Set("User-Agent", checker.userAgent)
 
-	client := c.strict
-	if m.IgnoreTLS {
-		client = c.insecure
+	client := checker.strict
+	if monitor.IgnoreTLS {
+		client = checker.insecure
 	}
 
 	start := time.Now()
-	resp, err := client.Do(req)
+	response, err := client.Do(request)
 	if err != nil {
 		return Result{Message: unwrapURLError(err).Error()}
 	}
-	defer resp.Body.Close()
-	latency := time.Since(start)
+	defer response.Body.Close()
 
-	res := Result{Latency: latency, CertExpiresAt: certExpiry(resp)}
-	if resp.StatusCode < 200 || resp.StatusCode > 399 {
-		res.Message = resp.Status
-		return res
+	result := Result{Latency: time.Since(start), CertExpiresAt: certExpiry(response), Message: response.Status}
+	if response.StatusCode < 200 || response.StatusCode > 399 {
+		return result
 	}
-
-	if m.Keyword != "" {
-		body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if monitor.Keyword != "" {
+		body, err := io.ReadAll(io.LimitReader(response.Body, maxBodyBytes))
 		if err != nil {
 			return Result{Message: "read body: " + err.Error()}
 		}
-		if !bytes.Contains(body, []byte(m.Keyword)) {
-			res.Message = fmt.Sprintf("%s, but keyword %q not found", resp.Status, m.Keyword)
-			return res
+		if !bytes.Contains(body, []byte(monitor.Keyword)) {
+			result.Message = fmt.Sprintf("%s, but keyword %q not found", response.Status, monitor.Keyword)
+			return result
 		}
 	}
-
-	res.OK = true
-	res.Message = resp.Status
-	return res
+	result.OK = true
+	return result
 }
 
-// certExpiry returns the expiry date of the server's leaf certificate,
-// or nil for plain HTTP.
-func certExpiry(resp *http.Response) *time.Time {
-	if resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 {
+func certExpiry(response *http.Response) *time.Time {
+	if response.TLS == nil || len(response.TLS.PeerCertificates) == 0 {
 		return nil
 	}
-	t := resp.TLS.PeerCertificates[0].NotAfter.UTC()
-	return &t
+	return new(response.TLS.PeerCertificates[0].NotAfter.UTC())
 }
 
-// unwrapURLError drops the `Get "https://...":` prefix that net/http adds,
-// because the monitor already shows the URL.
 func unwrapURLError(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		return ue.Err
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
 	}
 	return err
 }

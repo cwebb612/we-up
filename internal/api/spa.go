@@ -9,48 +9,42 @@ import (
 	"time"
 )
 
-// webUI serves the built single-page app:
-//   - A file that exists is served as it is. Files in assets/ have a content
-//     hash in their names, so browsers may cache them forever.
-//   - A missing file in assets/ is a 404, so a missing script never comes
-//     back as HTML.
-//   - Any other path gets index.html, so client-side routes such as
-//     /monitors/3 work on reload.
 func webUI(files fs.FS, log *slog.Logger) http.Handler {
 	index, err := fs.ReadFile(files, "index.html")
 	if err != nil {
 		log.Warn("web UI is not built: run `make ui` before `go build`")
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, "We Up: the web UI is not built. Run `make ui`, then rebuild the binary.",
+		return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			http.Error(writer, "We Up: the web UI is not built. Run `make ui`, then rebuild the binary.",
 				http.StatusServiceUnavailable)
 		})
 	}
 
 	fileServer := http.FileServerFS(files)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet && request.Method != http.MethodHead {
+			writer.Header().Set("Allow", "GET, HEAD")
+			http.Error(writer, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 
-		name := strings.TrimPrefix(r.URL.Path, "/")
+		name := strings.TrimPrefix(request.URL.Path, "/")
 		isAsset := strings.HasPrefix(name, "assets/")
 		if info, err := fs.Stat(files, name); err == nil && info.Mode().IsRegular() && name != "index.html" {
 			if isAsset {
-				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				writer.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			}
-			fileServer.ServeHTTP(w, r)
+			fileServer.ServeHTTP(writer, request)
 			return
 		}
+		// A missing asset is a 404: index.html in its place breaks the page
+		// with a confusing MIME type error.
 		if isAsset {
-			http.NotFound(w, r)
+			http.NotFound(writer, request)
 			return
 		}
 
-		// index.html must revalidate so a new release is picked up at once.
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
-		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(index))
+		writer.Header().Set("Content-Type", "text/html; charset=utf-8")
+		writer.Header().Set("Cache-Control", "no-cache")
+		http.ServeContent(writer, request, "index.html", time.Time{}, bytes.NewReader(index))
 	})
 }

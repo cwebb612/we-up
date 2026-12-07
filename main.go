@@ -1,10 +1,3 @@
-// Command we-up is a small self-hosted uptime monitor. See PLAN.md.
-//
-// Usage:
-//
-//	we-up              start the server
-//	we-up healthcheck  exit 0 if the local server answers /healthz (for Docker)
-//	we-up version      print the version
 package main
 
 import (
@@ -28,7 +21,6 @@ import (
 	"github.com/cwebb612/we-up/ui"
 )
 
-// version is set at build time: -ldflags "-X main.version=v1.2.3".
 var version = "dev"
 
 const shutdownTimeout = 10 * time.Second
@@ -41,11 +33,11 @@ func main() {
 }
 
 func run(args []string, getenv func(string) string, stdout, stderr io.Writer) error {
-	cmd := ""
+	command := ""
 	if len(args) > 0 {
-		cmd = args[0]
+		command = args[0]
 	}
-	if cmd == "version" {
+	if command == "version" {
 		fmt.Fprintln(stdout, "we-up", version)
 		return nil
 	}
@@ -55,10 +47,11 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) er
 		return fmt.Errorf("invalid configuration:\n%w", err)
 	}
 
-	switch cmd {
+	switch command {
 	case "":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+
 		// After the first signal, restore the default handling, so a second
 		// Ctrl-C ends the process at once if shutdown hangs.
 		context.AfterFunc(ctx, stop)
@@ -66,12 +59,10 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) er
 	case "healthcheck":
 		return healthcheck(cfg.Port)
 	default:
-		return fmt.Errorf("unknown command %q (commands: healthcheck, version)", cmd)
+		return fmt.Errorf("unknown command %q (commands: healthcheck, version)", command)
 	}
 }
 
-// serve runs We Up until ctx is cancelled, then shuts down in order:
-// HTTP server, then checks, then alerts, then the database.
 func serve(ctx context.Context, cfg config.Config, logOut io.Writer) error {
 	log := slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	slog.SetDefault(log)
@@ -86,7 +77,7 @@ func serve(ctx context.Context, cfg config.Config, logOut io.Writer) error {
 	userAgent := "we-up/" + version
 	alerts := alert.New(database, alert.Options{Logger: log, UserAgent: userAgent})
 	alerts.Start(ctx)
-	defer alerts.Stop() // after the scheduler stops, so no new alerts arrive
+	defer alerts.Stop() // deferred calls run in reverse: HTTP, checks, alerts, database
 
 	scheduler := check.New(database, check.Options{
 		Logger:        log,
@@ -94,17 +85,16 @@ func serve(ctx context.Context, cfg config.Config, logOut io.Writer) error {
 		RetentionDays: cfg.RetentionDays,
 		OnEvent:       alerts.Notify,
 	})
-	defer scheduler.Stop() // waits for running checks, before the database closes
+	defer scheduler.Stop()
 	if err := scheduler.Start(ctx); err != nil {
 		return fmt.Errorf("start checks: %w", err)
 	}
 
-	// Listen before logging "listening", so a busy port fails loudly here.
-	ln, err := net.Listen("tcp", cfg.Addr())
+	listener, err := net.Listen("tcp", cfg.Addr())
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.Addr(), err)
 	}
-	srv := &http.Server{
+	httpServer := &http.Server{
 		Handler:           api.New(api.Options{DB: database, Checks: scheduler, Alerts: alerts, UI: ui.Dist(), Logger: log}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -113,8 +103,8 @@ func serve(ctx context.Context, cfg config.Config, logOut io.Writer) error {
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelError),
 	}
 	serveErr := make(chan error, 1)
-	go func() { serveErr <- srv.Serve(ln) }()
-	log.Info("listening", "addr", ln.Addr().String())
+	go func() { serveErr <- httpServer.Serve(listener) }()
+	log.Info("listening", "addr", listener.Addr().String())
 
 	select {
 	case err := <-serveErr:
@@ -125,7 +115,7 @@ func serve(ctx context.Context, cfg config.Config, logOut io.Writer) error {
 	log.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("http shutdown: %w", err)
 	}
 	if err := <-serveErr; !errors.Is(err, http.ErrServerClosed) {
@@ -134,18 +124,16 @@ func serve(ctx context.Context, cfg config.Config, logOut io.Writer) error {
 	return nil
 }
 
-// healthcheck calls the local /healthz. The Docker image has no shell or
-// curl, so the binary checks itself.
 func healthcheck(port int) error {
 	client := &http.Client{Timeout: 3 * time.Second}
 	url := fmt.Sprintf("http://127.0.0.1:%d/healthz", port)
-	resp, err := client.Get(url)
+	response, err := client.Get(url)
 	if err != nil {
 		return fmt.Errorf("healthcheck: %w", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("healthcheck: %s returned %s", url, resp.Status)
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthcheck: %s returned %s", url, response.Status)
 	}
 	return nil
 }

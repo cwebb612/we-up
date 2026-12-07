@@ -17,148 +17,145 @@ import (
 )
 
 var (
-	t0      = time.Date(2026, 12, 7, 16, 0, 0, 0, time.UTC)
-	monitor = db.Monitor{ID: 3, Name: "NAS", Type: db.TypeHTTP, Target: "https://nas.lan"}
+	alertTime = time.Date(2026, 12, 7, 16, 0, 0, 0, time.UTC)
+	monitor   = db.Monitor{ID: 3, Name: "NAS", Type: db.TypeHTTP, Target: "https://nas.lan"}
 )
 
 func TestPayloadFor(t *testing.T) {
-	expires := t0.Add(5*24*time.Hour + time.Hour)
+	expires := alertTime.Add(5*24*time.Hour + time.Hour)
 	withCert := monitor
-	withCert.CertExpiresAt, withCert.CertAlertDays = &expires, 7
+	withCert.CertExpiresAt, withCert.CertLastAlertDays = &expires, 7
 	latency := int64(12)
 
 	cases := []struct {
 		name string
 		e    check.Event
-		want string // the JSON body
+		want string
 	}{
 		{"down", check.Event{
-			Kind: check.EventDown, Monitor: monitor, DownSince: t0,
-			Heartbeat: db.Heartbeat{Time: t0, Status: db.StatusDown, Message: "connection refused"},
+			Kind: check.EventDown, Monitor: monitor, DownSince: alertTime,
+			Heartbeat: db.Heartbeat{Time: alertTime, Status: db.StatusDown, Message: "connection refused"},
 		}, `{"event":"monitor.down","time":"2026-12-07T16:00:00Z",` +
 			`"monitor":{"id":3,"name":"NAS","type":"http","target":"https://nas.lan"},` +
 			`"status":"down","message":"connection refused","latency_ms":null,` +
 			`"cert_expires_at":null,"days_left":null,"down_since":"2026-12-07T16:00:00Z","down_duration_s":null}`},
 		{"up after 3 minutes, HTTPS", check.Event{
-			Kind: check.EventUp, Monitor: withCert, DownSince: t0,
-			Heartbeat: db.Heartbeat{Time: t0.Add(3 * time.Minute), Status: db.StatusUp, LatencyMs: &latency, Message: "200 OK"},
+			Kind: check.EventUp, Monitor: withCert, DownSince: alertTime,
+			Heartbeat: db.Heartbeat{Time: alertTime.Add(3 * time.Minute), Status: db.StatusUp, LatencyMs: &latency, Message: "200 OK"},
 		}, `{"event":"monitor.up","time":"2026-12-07T16:03:00Z",` +
 			`"monitor":{"id":3,"name":"NAS","type":"http","target":"https://nas.lan"},` +
 			`"status":"up","message":"200 OK","latency_ms":12,` +
 			`"cert_expires_at":"2026-12-12T17:00:00Z","days_left":5,"down_since":"2026-12-07T16:00:00Z","down_duration_s":180}`},
 		{"cert expiring", check.Event{
 			Kind: check.EventCertExpiring, Monitor: withCert,
-			Heartbeat: db.Heartbeat{Time: t0, Status: db.StatusUp, LatencyMs: &latency, Message: "200 OK"},
+			Heartbeat: db.Heartbeat{Time: alertTime, Status: db.StatusUp, LatencyMs: &latency, Message: "200 OK"},
 		}, `{"event":"cert.expiring","time":"2026-12-07T16:00:00Z",` +
 			`"monitor":{"id":3,"name":"NAS","type":"http","target":"https://nas.lan"},` +
 			`"status":"up","message":"certificate expires 2026-12-12","latency_ms":12,` +
 			`"cert_expires_at":"2026-12-12T17:00:00Z","days_left":5,"down_since":null,"down_duration_s":null}`},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got, err := json.Marshal(payloadFor(c.e))
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := json.Marshal(payloadFor(test.e))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(got) != c.want {
-				t.Errorf("got\n%s\nwant\n%s", got, c.want)
+			if string(got) != test.want {
+				t.Errorf("got\n%s\nwant\n%s", got, test.want)
 			}
 		})
 	}
 }
 
-// request is what a fake webhook received.
-type request struct {
+type receivedRequest struct {
 	header http.Header
 	body   []byte
 }
 
-// fakeWebhook starts a server that answers with the given status codes in
-// order (then repeats the last one) and reports each request on the channel.
-func fakeWebhook(t *testing.T, codes ...int) (string, <-chan request) {
+func fakeWebhook(t *testing.T, codes ...int) (string, <-chan receivedRequest) {
 	t.Helper()
-	got := make(chan request, 10)
+	got := make(chan receivedRequest, 10)
 	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		got <- request{header: r.Header, body: body}
-		w.WriteHeader(codes[min(int(calls.Add(1))-1, len(codes)-1)])
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		body, _ := io.ReadAll(request.Body)
+		got <- receivedRequest{header: request.Header, body: body}
+		writer.WriteHeader(codes[min(int(calls.Add(1))-1, len(codes)-1)])
 	}))
-	t.Cleanup(srv.Close)
-	return srv.URL, got
+	t.Cleanup(server.Close)
+	return server.URL, got
 }
 
 func newSender(t *testing.T) (*Sender, *db.DB) {
 	t.Helper()
-	d, err := db.Open(context.Background(), t.TempDir())
+	database, err := db.Open(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(d, Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), UserAgent: "we-up/test"})
-	s.retryDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
-	s.Start(context.Background())
+	sender := New(database, Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), UserAgent: "we-up/test"})
+	sender.retryDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	sender.Start(context.Background())
 	t.Cleanup(func() {
-		s.Stop()
-		d.Close()
+		sender.Stop()
+		database.Close()
 	})
-	return s, d
+	return sender, database
 }
 
-func addWebhook(t *testing.T, d *db.DB, url, secret string, active bool) {
+func addWebhook(t *testing.T, database *db.DB, url, secret string, active bool) {
 	t.Helper()
-	if _, err := d.CreateWebhook(context.Background(), db.Webhook{Name: "hook", URL: url, Secret: secret, Active: active}); err != nil {
+	if _, err := database.CreateWebhook(context.Background(), db.Webhook{Name: "hook", URL: url, Secret: secret, Active: active}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func waitRequest(t *testing.T, got <-chan request) request {
+func waitRequest(t *testing.T, got <-chan receivedRequest) receivedRequest {
 	t.Helper()
 	select {
-	case r := <-got:
-		return r
+	case received := <-got:
+		return received
 	case <-time.After(5 * time.Second):
 		t.Fatal("no webhook request")
-		return request{}
+		return receivedRequest{}
 	}
 }
 
-func expectNoRequest(t *testing.T, got <-chan request) {
+func expectNoRequest(t *testing.T, got <-chan receivedRequest) {
 	t.Helper()
 	select {
-	case r := <-got:
-		t.Fatalf("unexpected request: %s", r.body)
+	case received := <-got:
+		t.Fatalf("unexpected request: %s", received.body)
 	case <-time.After(50 * time.Millisecond):
 	}
 }
 
 var downEvent = check.Event{
-	Kind: check.EventDown, Monitor: monitor, DownSince: t0,
-	Heartbeat: db.Heartbeat{Time: t0, Status: db.StatusDown, Message: "connection refused"},
+	Kind: check.EventDown, Monitor: monitor, DownSince: alertTime,
+	Heartbeat: db.Heartbeat{Time: alertTime, Status: db.StatusDown, Message: "connection refused"},
 }
 
 func TestNotifyPostsToActiveWebhooks(t *testing.T) {
-	s, d := newSender(t)
+	sender, database := newSender(t)
 	signedURL, signed := fakeWebhook(t, http.StatusOK)
 	plainURL, plain := fakeWebhook(t, http.StatusNoContent)
 	pausedURL, paused := fakeWebhook(t, http.StatusOK)
-	addWebhook(t, d, signedURL, "s3cret", true)
-	addWebhook(t, d, plainURL, "", true)
-	addWebhook(t, d, pausedURL, "", false)
+	addWebhook(t, database, signedURL, "s3cret", true)
+	addWebhook(t, database, plainURL, "", true)
+	addWebhook(t, database, pausedURL, "", false)
 
-	s.Notify(downEvent)
+	sender.Notify(downEvent)
 
-	r := waitRequest(t, signed)
-	if r.header.Get("Content-Type") != "application/json" || r.header.Get("User-Agent") != "we-up/test" {
-		t.Errorf("headers = %v", r.header)
+	received := waitRequest(t, signed)
+	if received.header.Get("Content-Type") != "application/json" || received.header.Get("User-Agent") != "we-up/test" {
+		t.Errorf("headers = %v", received.header)
 	}
-	if got, want := r.header.Get("X-WeUp-Signature"), sign("s3cret", r.body); got != want {
+	if got, want := received.header.Get("X-WeUp-Signature"), sign("s3cret", received.body); got != want {
 		t.Errorf("signature = %q, want %q", got, want)
 	}
-	if !strings.Contains(string(r.body), `"event":"monitor.down"`) {
-		t.Errorf("body = %s", r.body)
+	if !strings.Contains(string(received.body), `"event":"monitor.down"`) {
+		t.Errorf("body = %s", received.body)
 	}
 
-	if r := waitRequest(t, plain); r.header.Get("X-WeUp-Signature") != "" {
+	if request := waitRequest(t, plain); request.header.Get("X-WeUp-Signature") != "" {
 		t.Error("a webhook without a secret got a signature")
 	}
 	expectNoRequest(t, paused)
@@ -173,14 +170,14 @@ func TestDeliveryRetries(t *testing.T) {
 		{"succeeds on the third try", []int{500, 502, 200}, 3},
 		{"gives up after 3 retries", []int{500}, 4},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			s, d := newSender(t)
-			url, got := fakeWebhook(t, c.codes...)
-			addWebhook(t, d, url, "", true)
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			sender, database := newSender(t)
+			url, got := fakeWebhook(t, test.codes...)
+			addWebhook(t, database, url, "", true)
 
-			s.Notify(downEvent)
-			for range c.wantCalls {
+			sender.Notify(downEvent)
+			for range test.wantCalls {
 				waitRequest(t, got)
 			}
 			expectNoRequest(t, got)
@@ -189,7 +186,7 @@ func TestDeliveryRetries(t *testing.T) {
 }
 
 func TestSignature(t *testing.T) {
-	// Computed with: printf '{"event":"test"}' | openssl dgst -sha256 -hmac s3cret
+	// printf '{"event":"test"}' | openssl dgst -sha256 -hmac s3cret
 	want := "sha256=b4986cc3ab143f0e2e18cac20b164f7e843afdfb9651b1697f70e55a38617a30"
 	if got := sign("s3cret", []byte(`{"event":"test"}`)); got != want {
 		t.Errorf("sign = %s, want %s", got, want)
@@ -197,17 +194,17 @@ func TestSignature(t *testing.T) {
 }
 
 func TestTest(t *testing.T) {
-	s, _ := newSender(t)
+	sender, _ := newSender(t)
 	okURL, got := fakeWebhook(t, http.StatusOK)
-	if err := s.Test(context.Background(), db.Webhook{URL: okURL}); err != nil {
+	if err := sender.Test(context.Background(), db.Webhook{URL: okURL}); err != nil {
 		t.Fatal(err)
 	}
-	if r := waitRequest(t, got); !strings.Contains(string(r.body), `"event":"test"`) {
-		t.Errorf("body = %s", r.body)
+	if received := waitRequest(t, got); !strings.Contains(string(received.body), `"event":"test"`) {
+		t.Errorf("body = %s", received.body)
 	}
 
 	badURL, _ := fakeWebhook(t, http.StatusNotFound)
-	err := s.Test(context.Background(), db.Webhook{URL: badURL})
+	err := sender.Test(context.Background(), db.Webhook{URL: badURL})
 	if err == nil || err.Error() != "webhook answered 404 Not Found" {
 		t.Fatalf("err = %v", err)
 	}

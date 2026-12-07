@@ -8,68 +8,85 @@ import (
 	"time"
 )
 
-// Stats summarizes a monitor's heartbeats over a time window.
 type Stats struct {
-	Up, Down     int      // UP and DOWN heartbeats; PENDING is not counted
-	AvgLatencyMs *float64 // average latency of UP heartbeats; nil if none
+	Up, Down     int
+	AvgLatencyMs *float64
 }
 
-// Uptime returns Up / (Up + Down), or nil when there are no UP or DOWN
-// heartbeats in the window.
-func (s Stats) Uptime() *float64 {
-	if s.Up+s.Down == 0 {
+func (stats Stats) Uptime() *float64 {
+	if stats.Up+stats.Down == 0 {
 		return nil
 	}
-	u := float64(s.Up) / float64(s.Up+s.Down)
-	return &u
+	uptime := float64(stats.Up) / float64(stats.Up+stats.Down)
+	return &uptime
 }
 
-// MonitorStats counts a monitor's heartbeats since the given time.
-func (d *DB) MonitorStats(ctx context.Context, monitorID int64, since time.Time) (Stats, error) {
+func (database *DB) MonitorStats(ctx context.Context, monitorID int64, since time.Time) (Stats, error) {
 	var (
-		st      Stats
+		stats   Stats
 		latency sql.NullFloat64
 	)
-	err := d.QueryRowContext(ctx, `
+	err := database.QueryRowContext(ctx, `
 		SELECT count(*) FILTER (WHERE status = 1),
 		       count(*) FILTER (WHERE status = 0),
 		       avg(latency_ms) FILTER (WHERE status = 1)
 		FROM heartbeat
-		WHERE monitor_id = ? AND time >= ?`, monitorID, since.Unix()).Scan(&st.Up, &st.Down, &latency)
+		WHERE monitor_id = ? AND time >= ?`, monitorID, since.Unix()).Scan(&stats.Up, &stats.Down, &latency)
 	if err != nil {
 		return Stats{}, fmt.Errorf("stats of monitor %d: %w", monitorID, err)
 	}
 	if latency.Valid {
-		st.AvgLatencyMs = &latency.Float64
+		stats.AvgLatencyMs = &latency.Float64
 	}
-	return st, nil
+	return stats, nil
 }
 
-// Outage is a run of DOWN heartbeats. It starts at the first DOWN heartbeat
-// and ends at the next UP heartbeat.
+type LatencyPoint struct {
+	Time         time.Time
+	AvgLatencyMs float64
+}
+
+func (database *DB) Latency(ctx context.Context, monitorID int64, since time.Time, bucket time.Duration) ([]LatencyPoint, error) {
+	scanPoint := func(row scanner) (LatencyPoint, error) {
+		var (
+			point LatencyPoint
+			unix  int64
+		)
+		err := row.Scan(&unix, &point.AvgLatencyMs)
+		point.Time = fromUnix(unix)
+		return point, err
+	}
+	points, err := queryRows(ctx, database, scanPoint, `
+		SELECT (time / ?2) * ?2 AS bucket, avg(latency_ms)
+		FROM heartbeat
+		WHERE monitor_id = ?1 AND time >= ?3 AND status = 1 AND latency_ms IS NOT NULL
+		GROUP BY bucket
+		ORDER BY bucket`, monitorID, seconds(bucket), since.Unix())
+	if err != nil {
+		return nil, fmt.Errorf("latency of monitor %d: %w", monitorID, err)
+	}
+	return points, nil
+}
+
 type Outage struct {
 	Start   time.Time
-	End     *time.Time // nil while the outage is still going on
-	Message string     // the error message of the first DOWN heartbeat
+	End     *time.Time
+	Message string
 }
 
-// Duration is how long the outage lasted, or has lasted until now.
-func (o Outage) Duration(now time.Time) time.Duration {
-	if o.End != nil {
-		return o.End.Sub(o.Start)
+func (outage Outage) Duration(now time.Time) time.Duration {
+	if outage.End != nil {
+		return outage.End.Sub(outage.Start)
 	}
-	return now.Sub(o.Start)
+	return now.Sub(outage.Start)
 }
 
-// Outages returns a monitor's outages that started at or after since,
-// newest first, at most limit of them.
-func (d *DB) Outages(ctx context.Context, monitorID int64, since time.Time, limit int) ([]Outage, error) {
-	// Keep only the heartbeats where the status changes between UP and DOWN
-	// (PENDING is skipped). Each DOWN row then starts an outage, and the UP
-	// row after it ends that outage. The inner query also reads the last UP
-	// or DOWN row before since, so a DOWN row just after since that
-	// continues an older outage is not taken as a new start.
-	changes, err := queryRows(ctx, d, scanHeartbeat, `
+func (database *DB) Outages(ctx context.Context, monitorID int64, since time.Time, limit int) ([]Outage, error) {
+	// Keep the UP and DOWN heartbeats where the status changes. Each DOWN
+	// then starts an outage and the next UP ends it. The last change before
+	// since is read too, so an outage that started earlier is not shown as
+	// starting at since.
+	changes, err := queryRows(ctx, database, scanHeartbeat, `
 		SELECT `+heartbeatColumns+` FROM (
 			SELECT *, lag(status) OVER (ORDER BY time, rowid) AS prev
 			FROM heartbeat
@@ -84,15 +101,15 @@ func (d *DB) Outages(ctx context.Context, monitorID int64, since time.Time, limi
 	}
 
 	var outages []Outage
-	for _, hb := range changes {
+	for _, heartbeat := range changes {
 		switch {
-		case hb.Status == StatusDown:
-			outages = append(outages, Outage{Start: hb.Time, Message: hb.Message})
+		case heartbeat.Status == StatusDown:
+			outages = append(outages, Outage{Start: heartbeat.Time, Message: heartbeat.Message})
 		case len(outages) > 0:
-			outages[len(outages)-1].End = &hb.Time
+			outages[len(outages)-1].End = &heartbeat.Time
 		}
 	}
 
-	slices.Reverse(outages) // newest first
+	slices.Reverse(outages)
 	return outages[:min(limit, len(outages))], nil
 }

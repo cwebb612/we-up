@@ -29,7 +29,7 @@ Read sections 1 and 3 before you change behavior.
 | `internal/check` | Checkers (one file per monitor type), retry state machine, certificate thresholds, scheduler |
 | `internal/alert` | Webhook payload, queue with 2 workers and retries, HMAC signature. `main.go` passes `Sender.Notify` to the scheduler as `OnEvent` |
 | `internal/api` | HTTP handlers. `server.go` holds the route table with each route's access level; `auth.go` access checks; `session.go` login; `respond.go` shared request and response helpers; one file per resource |
-| `ui/` | Vue 3 + TypeScript app, embedded into the binary by `ui/embed.go` |
+| `ui/` | Vue 3 + TypeScript app, embedded into the binary by `ui/embed.go`. See "Web UI code" below |
 
 ## Conventions
 
@@ -41,7 +41,12 @@ Read sections 1 and 3 before you change behavior.
 - **Errors** are wrapped once with context: `fmt.Errorf("create monitor: %w", err)`.
   Log an error or return it, not both.
 - **Logging** uses `log/slog` key-value pairs: `log.Warn("monitor down", "monitor", m.Name)`.
-- **Comments** explain why, not what. Every exported name has a doc comment.
+- **Names document the code.** Use full words: `monitor`, `request`, `webhook`,
+  not `m`, `req`, `wh`. Only `t` (`*testing.T`), `ctx`, `err`, `id`, `ok`, and
+  `x`/`y` in chart math stay short.
+- **Comments are rare.** Write one only for a reason the code cannot show: a
+  security choice, an ordering rule, a protocol quirk. Do not describe what the
+  code does, and do not add doc comments by habit.
 - **Tests** sit next to the code, are table-driven where there are several cases,
   and use a real SQLite file in `t.TempDir()` instead of mocks. Fake only the
   network edge (a `Checker`, an `httptest.Server`).
@@ -54,6 +59,21 @@ Read sections 1 and 3 before you change behavior.
   level, a handler, a test through `newTestAPI`, and a row in API.md.
 - **New monitor type:** one file in `internal/check` that implements `Checker`,
   one entry in `defaultCheckers`, one migration that widens the `type` CHECK.
+
+## Web UI code
+
+- `ui/src/api.ts` is the only place that calls the server. Its types match
+  API.md; change both together.
+- `ui/src/live.ts` holds the monitors and heartbeats that every page shares,
+  and polls every 10 s while a user is logged in. After a change, a page
+  awaits `refresh()` so the list shows it.
+- `ui/src/auth.ts` + the guard in `ui/src/router.ts` decide between setup,
+  login, and the app. A 401 from any call goes back to login.
+- `pages/` has one component per route; `components/` has the parts they
+  share. Shared CSS classes (`.card`, `.btn`, `.field`, `.dot`) are in
+  `style.css`; page-specific CSS is `scoped`.
+- No UI libraries beyond Vue and vue-router. The latency chart is plain SVG.
+- Show the server's error text as it is: it already names the wrong field.
 
 ## Commands
 

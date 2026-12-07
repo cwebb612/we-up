@@ -4,7 +4,7 @@ Self-hosted uptime monitor with a web UI and a key-authenticated REST API.
 One Go binary, one SQLite file, about 13 MB of RAM when idle.
 Inspired by [Uptime Kuma](https://github.com/louislam/uptime-kuma).
 
-Status: milestone 3 (webhook alerts and certificate expiry alerts) done. The web UI for monitors comes in milestone 4. See [PLAN.md](PLAN.md) for the full design and milestones.
+Status: milestone 4 (web UI) done. Milestone 5 makes it ready to run in the rack. See [PLAN.md](PLAN.md) for the full design and milestones.
 
 ## Run with Docker
 
