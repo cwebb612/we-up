@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -60,8 +59,8 @@ func TestMonitorRoundTrip(t *testing.T) {
 		t.Fatalf("ListActiveMonitors = %+v, want only monitor %d (not paused %d)", active, m.ID, paused.ID)
 	}
 
-	if _, err := d.GetMonitor(ctx, 999); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("GetMonitor(999) err = %v, want sql.ErrNoRows", err)
+	if _, err := d.GetMonitor(ctx, 999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("GetMonitor(999) err = %v, want ErrNotFound", err)
 	}
 }
 
@@ -130,6 +129,59 @@ func TestDownSince(t *testing.T) {
 	}
 }
 
+func TestOutages(t *testing.T) {
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	at := func(min int) time.Time { return base.Add(time.Duration(min) * time.Minute) }
+	const (
+		U = StatusUp
+		D = StatusDown
+		P = StatusPending
+	)
+
+	type span struct{ start, end int } // minutes; end -1 = ongoing
+	cases := []struct {
+		name  string
+		beats []Status // one per minute from base
+		since int      // minutes; -1 = no bound
+		limit int
+		want  []span // newest first
+	}{
+		{"no heartbeats", nil, -1, 10, nil},
+		{"never down", []Status{U, P, U}, -1, 10, nil},
+		{"pending does not end an outage", []Status{U, D, P, D, U}, -1, 10, []span{{1, 4}}},
+		{"ongoing", []Status{U, D, D}, -1, 10, []span{{1, -1}}},
+		{"two, newest first", []Status{D, U, D, U}, -1, 10, []span{{2, 3}, {0, 1}}},
+		{"limit", []Status{D, U, D, U}, -1, 1, []span{{2, 3}}},
+		{"since skips an outage that started before it", []Status{D, D, U, D}, 1, 10, []span{{3, -1}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := openTemp(t)
+			m := newMonitor(t, d, true)
+			for i, st := range c.beats {
+				beat(d, t, m.ID, at(i), st)
+			}
+			since := time.Time{}
+			if c.since >= 0 {
+				since = at(c.since)
+			}
+			got, err := d.Outages(context.Background(), m.ID, since, c.limit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != len(c.want) {
+				t.Fatalf("got %d outages %+v, want %d", len(got), got, len(c.want))
+			}
+			for i, w := range c.want {
+				ended := got[i].End != nil
+				if !got[i].Start.Equal(at(w.start)) || ended != (w.end >= 0) || (ended && !got[i].End.Equal(at(w.end))) {
+					t.Errorf("outage %d = %v to %v, want minute %d to %d", i, got[i].Start, got[i].End, w.start, w.end)
+				}
+			}
+		})
+	}
+}
+
 func TestPruneHeartbeats(t *testing.T) {
 	d := openTemp(t)
 	a := newMonitor(t, d, true)
@@ -159,5 +211,67 @@ func TestPruneHeartbeats(t *testing.T) {
 	d.QueryRow("SELECT count(*) FROM heartbeat").Scan(&left)
 	if left != 2 {
 		t.Fatalf("%d rows left, want 2", left)
+	}
+}
+
+func TestStatusText(t *testing.T) {
+	for _, st := range []Status{StatusDown, StatusUp, StatusPending} {
+		text, _ := st.MarshalText()
+		var back Status
+		if err := back.UnmarshalText(text); err != nil || back != st {
+			t.Errorf("%v: round trip gave %v, %v", st, back, err)
+		}
+	}
+	var s Status
+	if err := s.UnmarshalText([]byte("sideways")); err == nil {
+		t.Error("unknown status accepted")
+	}
+}
+
+func TestSessions(t *testing.T) {
+	d := openTemp(t)
+	ctx := context.Background()
+	u, err := d.CreateFirstUser(ctx, "admin", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.CreateFirstUser(ctx, "second", "hash"); !errors.Is(err, ErrSetupDone) {
+		t.Fatalf("second user: err = %v, want ErrSetupDone", err)
+	}
+
+	if err := d.CreateSession(ctx, "expired", u.ID, time.Now().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.SessionUser(ctx, "expired"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expired session: err = %v, want ErrNotFound", err)
+	}
+	if err := d.CreateSession(ctx, "live", u.ID, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	d.QueryRow("SELECT count(*) FROM session").Scan(&n)
+	if n != 1 {
+		t.Fatalf("%d sessions stored, want 1 (the expired one is cleaned up)", n)
+	}
+	if got, err := d.SessionUser(ctx, "live"); err != nil || got.Username != "admin" {
+		t.Fatalf("live session: %+v, %v", got, err)
+	}
+}
+
+func TestTouchAPIKeyWritesAtMostOncePerMinute(t *testing.T) {
+	d := openTemp(t)
+	ctx := context.Background()
+	k, err := d.CreateAPIKey(ctx, APIKey{Name: "k", Prefix: "abcd1234", KeyHash: "h", ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-30 * time.Second).Unix()
+	d.Exec("UPDATE api_key SET last_used_at = ? WHERE id = ?", old, k.ID)
+	if err := d.TouchAPIKey(ctx, k.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := d.APIKeyByPrefix(ctx, "abcd1234")
+	if got.LastUsedAt.Unix() != old {
+		t.Fatalf("last_used_at changed after 30 s: %v", got.LastUsedAt)
 	}
 }

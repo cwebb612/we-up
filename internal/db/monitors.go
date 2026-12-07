@@ -34,7 +34,7 @@ type Monitor struct {
 const monitorColumns = `id, name, type, target, interval_s, timeout_s, retries,
 	keyword, ignore_tls, active, cert_expires_at, created_at, updated_at`
 
-func scanMonitor(row interface{ Scan(...any) error }) (Monitor, error) {
+func scanMonitor(row scanner) (Monitor, error) {
 	var (
 		m                    Monitor
 		intervalS, timeoutS  int64
@@ -51,74 +51,86 @@ func scanMonitor(row interface{ Scan(...any) error }) (Monitor, error) {
 	m.Timeout = time.Duration(timeoutS) * time.Second
 	m.Keyword = keyword.String
 	m.CertExpiresAt = fromUnixNull(certExpires)
-	m.CreatedAt = time.Unix(createdAt, 0).UTC()
-	m.UpdatedAt = time.Unix(updatedAt, 0).UTC()
+	m.CreatedAt, m.UpdatedAt = fromUnix(createdAt), fromUnix(updatedAt)
 	return m, nil
 }
 
 // CreateMonitor inserts m and returns it with ID, CreatedAt, and UpdatedAt set.
 // The schema's CHECK constraints reject invalid values.
 func (d *DB) CreateMonitor(ctx context.Context, m Monitor) (Monitor, error) {
-	now := time.Now().UTC().Truncate(time.Second)
-	res, err := d.ExecContext(ctx, `
+	m.CreatedAt, m.UpdatedAt = now(), now()
+	id, err := d.insert(ctx, `
 		INSERT INTO monitor (name, type, target, interval_s, timeout_s, retries,
 			keyword, ignore_tls, active, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.Name, m.Type, m.Target, int64(m.Interval/time.Second), int64(m.Timeout/time.Second), m.Retries,
-		nullString(m.Keyword), m.IgnoreTLS, m.Active, now.Unix(), now.Unix())
+		m.Name, m.Type, m.Target, seconds(m.Interval), seconds(m.Timeout), m.Retries,
+		nullString(m.Keyword), m.IgnoreTLS, m.Active, m.CreatedAt.Unix(), m.UpdatedAt.Unix())
 	if err != nil {
 		return Monitor{}, fmt.Errorf("create monitor: %w", err)
 	}
-	if m.ID, err = res.LastInsertId(); err != nil {
-		return Monitor{}, fmt.Errorf("create monitor: %w", err)
-	}
-	m.CreatedAt, m.UpdatedAt = now, now
+	m.ID = id
 	return m, nil
 }
 
-// GetMonitor returns the monitor with the given ID, or sql.ErrNoRows.
+// GetMonitor returns the monitor with the given ID, or ErrNotFound.
 func (d *DB) GetMonitor(ctx context.Context, id int64) (Monitor, error) {
-	row := d.QueryRowContext(ctx, `SELECT `+monitorColumns+` FROM monitor WHERE id = ?`, id)
-	return scanMonitor(row)
+	m, err := queryRow(ctx, d, scanMonitor, `SELECT `+monitorColumns+` FROM monitor WHERE id = ?`, id)
+	if err != nil {
+		return Monitor{}, fmt.Errorf("get monitor %d: %w", id, err)
+	}
+	return m, nil
+}
+
+// ListMonitors returns every monitor, ordered by name.
+func (d *DB) ListMonitors(ctx context.Context) ([]Monitor, error) {
+	ms, err := queryRows(ctx, d, scanMonitor, `SELECT `+monitorColumns+` FROM monitor ORDER BY name COLLATE NOCASE, id`)
+	if err != nil {
+		return nil, fmt.Errorf("list monitors: %w", err)
+	}
+	return ms, nil
 }
 
 // ListActiveMonitors returns every monitor with active = 1, ordered by ID.
 func (d *DB) ListActiveMonitors(ctx context.Context) ([]Monitor, error) {
-	rows, err := d.QueryContext(ctx, `SELECT `+monitorColumns+` FROM monitor WHERE active = 1 ORDER BY id`)
+	ms, err := queryRows(ctx, d, scanMonitor, `SELECT `+monitorColumns+` FROM monitor WHERE active = 1 ORDER BY id`)
 	if err != nil {
-		return nil, fmt.Errorf("list monitors: %w", err)
+		return nil, fmt.Errorf("list active monitors: %w", err)
 	}
-	defer rows.Close()
+	return ms, nil
+}
 
-	var out []Monitor
-	for rows.Next() {
-		m, err := scanMonitor(rows)
-		if err != nil {
-			return nil, fmt.Errorf("list monitors: %w", err)
-		}
-		out = append(out, m)
+// UpdateMonitor saves every editable field of m (including CertExpiresAt)
+// and returns the stored monitor, or ErrNotFound.
+func (d *DB) UpdateMonitor(ctx context.Context, m Monitor) (Monitor, error) {
+	err := d.execOne(ctx, `
+		UPDATE monitor SET name = ?, type = ?, target = ?, interval_s = ?, timeout_s = ?, retries = ?,
+			keyword = ?, ignore_tls = ?, active = ?, cert_expires_at = ?, updated_at = ?
+		WHERE id = ?`,
+		m.Name, m.Type, m.Target, seconds(m.Interval), seconds(m.Timeout), m.Retries,
+		nullString(m.Keyword), m.IgnoreTLS, m.Active, unixOrNull(m.CertExpiresAt), now().Unix(), m.ID)
+	if err != nil {
+		return Monitor{}, fmt.Errorf("update monitor %d: %w", m.ID, err)
 	}
-	return out, rows.Err()
+	return d.GetMonitor(ctx, m.ID)
 }
 
 // SetCertExpiry stores the TLS certificate expiry date of an HTTPS monitor.
 func (d *DB) SetCertExpiry(ctx context.Context, monitorID int64, expiresAt time.Time) error {
-	_, err := d.ExecContext(ctx,
-		`UPDATE monitor SET cert_expires_at = ? WHERE id = ?`, expiresAt.Unix(), monitorID)
-	if err != nil {
-		return fmt.Errorf("set cert expiry: %w", err)
+	if err := d.execOne(ctx, `UPDATE monitor SET cert_expires_at = ? WHERE id = ?`, expiresAt.Unix(), monitorID); err != nil {
+		return fmt.Errorf("set cert expiry of monitor %d: %w", monitorID, err)
 	}
 	return nil
 }
 
-func nullString(s string) sql.NullString {
-	return sql.NullString{String: s, Valid: s != ""}
+// DeleteMonitor deletes a monitor and (by ON DELETE CASCADE) its heartbeats.
+// It returns ErrNotFound if there was none.
+func (d *DB) DeleteMonitor(ctx context.Context, id int64) error {
+	if err := d.execOne(ctx, `DELETE FROM monitor WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("delete monitor %d: %w", id, err)
+	}
+	return nil
 }
 
-func fromUnixNull(v sql.NullInt64) *time.Time {
-	if !v.Valid {
-		return nil
-	}
-	t := time.Unix(v.Int64, 0).UTC()
-	return &t
+func seconds(d time.Duration) int64 {
+	return int64(d / time.Second)
 }

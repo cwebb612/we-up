@@ -98,7 +98,7 @@ func serve(ctx context.Context, cfg config.Config, logOut io.Writer) error {
 		return fmt.Errorf("listen on %s: %w", cfg.Addr(), err)
 	}
 	srv := &http.Server{
-		Handler:           api.New(api.Options{DB: database, UI: ui.Dist(), Logger: log}),
+		Handler:           api.New(api.Options{DB: database, Checks: scheduler, UI: ui.Dist(), Logger: log}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

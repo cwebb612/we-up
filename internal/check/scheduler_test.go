@@ -252,6 +252,9 @@ func TestRecentSince(t *testing.T) {
 	if got := h.sched.Recent(t0.Add(time.Hour)); len(got) != 0 {
 		t.Fatalf("Recent(future) = %+v, want empty", got)
 	}
+	if got := h.sched.Latest()[1]; !got.Time.Equal(t0.Add(2 * time.Minute)) {
+		t.Fatalf("Latest = %+v, want the newest beat", got)
+	}
 }
 
 func TestHistoryIsCapped(t *testing.T) {
