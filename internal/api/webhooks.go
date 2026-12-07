@@ -1,13 +1,8 @@
 package api
 
 import (
-	"errors"
-	"fmt"
 	"net/http"
-	"net/url"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/cwebb612/we-up/internal/db"
 )
@@ -36,17 +31,17 @@ type webhookInput struct {
 }
 
 func (in webhookInput) applyTo(wh *db.Webhook) {
-	set(&wh.Name, in.Name, strings.TrimSpace)
-	set(&wh.URL, in.URL, strings.TrimSpace)
-	set(&wh.Secret, in.Secret, nil)
-	set(&wh.Active, in.Active, nil)
+	setTrimmed(&wh.Name, in.Name)
+	setTrimmed(&wh.URL, in.URL)
+	set(&wh.Secret, in.Secret)
+	set(&wh.Active, in.Active)
 }
 
 func validateWebhook(wh db.Webhook) string {
-	if wh.Name == "" || utf8.RuneCountInString(wh.Name) > 100 {
-		return "name: must be 1 to 100 characters"
+	if msg := validName(wh.Name); msg != "" {
+		return msg
 	}
-	if u, err := url.Parse(wh.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if !isHTTPURL(wh.URL) {
 		return "url: must be an http:// or https:// URL"
 	}
 	if len(wh.Secret) > 256 {
@@ -61,11 +56,7 @@ func (s *server) listWebhooks(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	out := make([]webhookJSON, 0, len(hooks))
-	for _, wh := range hooks {
-		out = append(out, toWebhookJSON(wh))
-	}
-	writeData(w, http.StatusOK, out)
+	writeData(w, http.StatusOK, mapSlice(hooks, toWebhookJSON))
 }
 
 func (s *server) createWebhook(w http.ResponseWriter, r *http.Request) {
@@ -93,12 +84,8 @@ func (s *server) updateWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wh, err := s.db.GetWebhook(r.Context(), id)
-	if errors.Is(err, db.ErrNotFound) {
-		writeError(w, http.StatusNotFound, fmt.Sprintf("webhook %d not found", id))
-		return
-	}
 	if err != nil {
-		s.serverError(w, r, err)
+		s.dbError(w, r, err, "webhook", id)
 		return
 	}
 	var in webhookInput
@@ -111,7 +98,7 @@ func (s *server) updateWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.db.UpdateWebhook(r.Context(), wh); err != nil {
-		s.serverError(w, r, err)
+		s.dbError(w, r, err, "webhook", id)
 		return
 	}
 	writeData(w, http.StatusOK, toWebhookJSON(wh))
@@ -122,13 +109,8 @@ func (s *server) deleteWebhook(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := s.db.DeleteWebhook(r.Context(), id)
-	if errors.Is(err, db.ErrNotFound) {
-		writeError(w, http.StatusNotFound, fmt.Sprintf("webhook %d not found", id))
-		return
-	}
-	if err != nil {
-		s.serverError(w, r, err)
+	if err := s.db.DeleteWebhook(r.Context(), id); err != nil {
+		s.dbError(w, r, err, "webhook", id)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

@@ -1,8 +1,7 @@
 package api
 
 import (
-	"errors"
-	"fmt"
+	"context"
 	"net"
 	"net/http"
 	"net/url"
@@ -15,7 +14,7 @@ import (
 )
 
 // monitorJSON is a monitor as the API shows it: its settings plus its
-// current status from the newest heartbeat.
+// current state from the newest heartbeat.
 type monitorJSON struct {
 	ID            int64      `json:"id"`
 	Name          string     `json:"name"`
@@ -38,30 +37,43 @@ type monitorJSON struct {
 	Uptime24h   *float64   `json:"uptime_24h"`
 }
 
-func toMonitorJSON(m db.Monitor, latest db.Heartbeat, hasLatest bool, uptime24h *float64) monitorJSON {
+// toMonitorJSON combines m with its newest heartbeat (from latest, the
+// scheduler's map) and its 24 h uptime.
+func (s *server) toMonitorJSON(ctx context.Context, m db.Monitor, latest map[int64]db.Heartbeat) (monitorJSON, error) {
+	stats, err := s.stats.get(ctx, m.ID, 24*time.Hour)
+	if err != nil {
+		return monitorJSON{}, err
+	}
+	hb := latestOf(latest, m.ID)
 	out := monitorJSON{
 		ID: m.ID, Name: m.Name, Type: m.Type, Target: m.Target,
 		IntervalS: int64(m.Interval / time.Second), TimeoutS: int64(m.Timeout / time.Second),
 		Retries: m.Retries, Keyword: m.Keyword, IgnoreTLS: m.IgnoreTLS, Active: m.Active,
 		CertExpiresAt: m.CertExpiresAt, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
-		Status:    statusOf(m, latest, hasLatest),
-		Uptime24h: uptime24h,
+		Status:    statusOf(m, hb),
+		Uptime24h: stats.Uptime(),
 	}
-	if hasLatest {
-		out.LastCheckAt = &latest.Time
-		out.LatencyMs = latest.LatencyMs
-		out.Message = latest.Message
+	if hb != nil {
+		out.LastCheckAt, out.LatencyMs, out.Message = &hb.Time, hb.LatencyMs, hb.Message
 	}
-	return out
+	return out, nil
+}
+
+// latestOf returns a monitor's newest heartbeat, or nil before its first check.
+func latestOf(latest map[int64]db.Heartbeat, monitorID int64) *db.Heartbeat {
+	if hb, ok := latest[monitorID]; ok {
+		return &hb
+	}
+	return nil
 }
 
 // statusOf is a monitor's status for the API. A monitor with no checks yet
 // counts as pending.
-func statusOf(m db.Monitor, latest db.Heartbeat, hasLatest bool) string {
+func statusOf(m db.Monitor, latest *db.Heartbeat) string {
 	switch {
 	case !m.Active:
 		return "paused"
-	case !hasLatest:
+	case latest == nil:
 		return db.StatusPending.String()
 	default:
 		return latest.Status.String()
@@ -83,13 +95,13 @@ type monitorInput struct {
 }
 
 func (in monitorInput) applyTo(m *db.Monitor) {
-	set(&m.Name, in.Name, strings.TrimSpace)
-	set(&m.Type, in.Type, strings.TrimSpace)
-	set(&m.Target, in.Target, strings.TrimSpace)
-	set(&m.Keyword, in.Keyword, nil)
-	set(&m.IgnoreTLS, in.IgnoreTLS, nil)
-	set(&m.Active, in.Active, nil)
-	set(&m.Retries, in.Retries, nil)
+	setTrimmed(&m.Name, in.Name)
+	setTrimmed(&m.Type, in.Type)
+	setTrimmed(&m.Target, in.Target)
+	set(&m.Keyword, in.Keyword)
+	set(&m.IgnoreTLS, in.IgnoreTLS)
+	set(&m.Active, in.Active)
+	set(&m.Retries, in.Retries)
 	if in.IntervalS != nil {
 		m.Interval = time.Duration(*in.IntervalS) * time.Second
 	}
@@ -101,22 +113,40 @@ func (in monitorInput) applyTo(m *db.Monitor) {
 	}
 }
 
-// set copies *src into *dst when src is not nil, through clean if given.
-func set[T any](dst *T, src *T, clean func(T) T) {
-	if src == nil {
-		return
+// set copies *src into *dst when src is not nil (the field was given).
+func set[T any](dst, src *T) {
+	if src != nil {
+		*dst = *src
 	}
-	*dst = *src
-	if clean != nil {
-		*dst = clean(*dst)
+}
+
+// setTrimmed is set for strings, without surrounding spaces.
+func setTrimmed(dst, src *string) {
+	if src != nil {
+		*dst = strings.TrimSpace(*src)
 	}
+}
+
+// validName returns an error message unless name is 1 to 100 characters.
+func validName(name string) string {
+	if name == "" || utf8.RuneCountInString(name) > 100 {
+		return "name: must be 1 to 100 characters"
+	}
+	return ""
+}
+
+// isHTTPURL reports whether s is an absolute http:// or https:// URL.
+func isHTTPURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 // validateMonitor returns a message for the first invalid field, or "".
 func validateMonitor(m db.Monitor) string {
+	if msg := validName(m.Name); msg != "" {
+		return msg
+	}
 	switch {
-	case m.Name == "" || utf8.RuneCountInString(m.Name) > 100:
-		return "name: must be 1 to 100 characters"
 	case m.Type != db.TypeHTTP && m.Type != db.TypeTCP && m.Type != db.TypePing:
 		return `type: must be "http", "tcp", or "ping"`
 	case m.Interval < 10*time.Second || m.Interval > 24*time.Hour:
@@ -125,30 +155,28 @@ func validateMonitor(m db.Monitor) string {
 		return "timeout_s: must be at least 1 and less than interval_s"
 	case m.Retries < 0 || m.Retries > 10:
 		return "retries: must be from 0 to 10"
-	}
-	return validateTarget(m.Type, m.Target)
-}
-
-func validateTarget(typ, target string) string {
-	switch typ {
-	case db.TypeHTTP:
-		u, err := url.Parse(target)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return "target: must be an http:// or https:// URL"
-		}
-	case db.TypeTCP:
-		host, port, err := net.SplitHostPort(target)
-		n, portErr := strconv.Atoi(port)
-		if err != nil || host == "" || portErr != nil || n < 1 || n > 65535 {
-			return "target: must be host:port, for example nas.lan:22"
-		}
-	case db.TypePing:
-		isIP := net.ParseIP(target) != nil
-		if target == "" || strings.ContainsAny(target, "/ \t") || (!isIP && strings.Contains(target, ":")) {
-			return "target: must be a host name or IP address, for example nas.lan"
-		}
+	case m.Type == db.TypeHTTP && !isHTTPURL(m.Target):
+		return "target: must be an http:// or https:// URL"
+	case m.Type == db.TypeTCP && !isHostPort(m.Target):
+		return "target: must be host:port, for example nas.lan:22"
+	case m.Type == db.TypePing && !isHost(m.Target):
+		return "target: must be a host name or IP address, for example nas.lan"
 	}
 	return ""
+}
+
+func isHostPort(s string) bool {
+	host, port, err := net.SplitHostPort(s)
+	n, portErr := strconv.Atoi(port)
+	return err == nil && host != "" && portErr == nil && n >= 1 && n <= 65535
+}
+
+// isHost accepts a host name or an IP address (IPv6 without brackets).
+func isHost(s string) bool {
+	if net.ParseIP(s) != nil {
+		return true
+	}
+	return s != "" && !strings.ContainsAny(s, ":/ \t")
 }
 
 func (s *server) listMonitors(w http.ResponseWriter, r *http.Request) {
@@ -160,23 +188,20 @@ func (s *server) listMonitors(w http.ResponseWriter, r *http.Request) {
 	latest := s.checks.Latest()
 	out := make([]monitorJSON, 0, len(monitors))
 	for _, m := range monitors {
-		uptime, err := s.uptime24h(r, m.ID)
+		v, err := s.toMonitorJSON(r.Context(), m, latest)
 		if err != nil {
 			s.serverError(w, r, err)
 			return
 		}
-		hb, ok := latest[m.ID]
-		out = append(out, toMonitorJSON(m, hb, ok, uptime))
+		out = append(out, v)
 	}
 	writeData(w, http.StatusOK, out)
 }
 
 func (s *server) getMonitor(w http.ResponseWriter, r *http.Request) {
-	m, ok := s.loadMonitor(w, r)
-	if !ok {
-		return
+	if m, ok := s.loadMonitor(w, r); ok {
+		s.writeMonitor(w, r, http.StatusOK, m)
 	}
-	s.writeMonitor(w, r, http.StatusOK, m)
 }
 
 func (s *server) createMonitor(w http.ResponseWriter, r *http.Request) {
@@ -196,11 +221,7 @@ func (s *server) createMonitor(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	if err := s.checks.Set(m); err != nil {
-		s.serverError(w, r, err)
-		return
-	}
-	s.writeMonitor(w, r, http.StatusCreated, m)
+	s.startChecks(w, r, http.StatusCreated, m)
 }
 
 func (s *server) updateMonitor(w http.ResponseWriter, r *http.Request) {
@@ -224,14 +245,20 @@ func (s *server) updateMonitor(w http.ResponseWriter, r *http.Request) {
 
 	m, err := s.db.UpdateMonitor(r.Context(), m)
 	if err != nil {
-		s.serverError(w, r, err)
+		s.dbError(w, r, err, "monitor", old.ID)
 		return
 	}
+	s.startChecks(w, r, http.StatusOK, m)
+}
+
+// startChecks tells the scheduler about a created or changed monitor and
+// answers with the monitor.
+func (s *server) startChecks(w http.ResponseWriter, r *http.Request, status int, m db.Monitor) {
 	if err := s.checks.Set(m); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	s.writeMonitor(w, r, http.StatusOK, m)
+	s.writeMonitor(w, r, status, m)
 }
 
 func (s *server) deleteMonitor(w http.ResponseWriter, r *http.Request) {
@@ -239,13 +266,8 @@ func (s *server) deleteMonitor(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := s.db.DeleteMonitor(r.Context(), id)
-	if errors.Is(err, db.ErrNotFound) {
-		writeError(w, http.StatusNotFound, fmt.Sprintf("monitor %d not found", id))
-		return
-	}
-	if err != nil {
-		s.serverError(w, r, err)
+	if err := s.db.DeleteMonitor(r.Context(), id); err != nil {
+		s.dbError(w, r, err, "monitor", id)
 		return
 	}
 	s.checks.Remove(id)
@@ -261,31 +283,18 @@ func (s *server) loadMonitor(w http.ResponseWriter, r *http.Request) (db.Monitor
 		return db.Monitor{}, false
 	}
 	m, err := s.db.GetMonitor(r.Context(), id)
-	if errors.Is(err, db.ErrNotFound) {
-		writeError(w, http.StatusNotFound, fmt.Sprintf("monitor %d not found", id))
-		return db.Monitor{}, false
-	}
 	if err != nil {
-		s.serverError(w, r, err)
+		s.dbError(w, r, err, "monitor", id)
 		return db.Monitor{}, false
 	}
 	return m, true
 }
 
 func (s *server) writeMonitor(w http.ResponseWriter, r *http.Request, status int, m db.Monitor) {
-	uptime, err := s.uptime24h(r, m.ID)
+	v, err := s.toMonitorJSON(r.Context(), m, s.checks.Latest())
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	hb, ok := s.checks.Latest()[m.ID]
-	writeData(w, status, toMonitorJSON(m, hb, ok, uptime))
-}
-
-func (s *server) uptime24h(r *http.Request, monitorID int64) (*float64, error) {
-	st, err := s.stats.get(r.Context(), monitorID, 24*time.Hour)
-	if err != nil {
-		return nil, err
-	}
-	return st.Uptime(), nil
+	writeData(w, status, v)
 }

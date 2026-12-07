@@ -37,7 +37,7 @@ func (d *DB) MonitorStats(ctx context.Context, monitorID int64, since time.Time)
 		FROM heartbeat
 		WHERE monitor_id = ? AND time >= ?`, monitorID, since.Unix()).Scan(&st.Up, &st.Down, &latency)
 	if err != nil {
-		return Stats{}, fmt.Errorf("monitor stats: %w", err)
+		return Stats{}, fmt.Errorf("stats of monitor %d: %w", monitorID, err)
 	}
 	if latency.Valid {
 		st.AvgLatencyMs = &latency.Float64
@@ -53,51 +53,46 @@ type Outage struct {
 	Message string     // the error message of the first DOWN heartbeat
 }
 
+// Duration is how long the outage lasted, or has lasted until now.
+func (o Outage) Duration(now time.Time) time.Duration {
+	if o.End != nil {
+		return o.End.Sub(o.Start)
+	}
+	return now.Sub(o.Start)
+}
+
 // Outages returns a monitor's outages that started at or after since,
 // newest first, at most limit of them.
 func (d *DB) Outages(ctx context.Context, monitorID int64, since time.Time, limit int) ([]Outage, error) {
 	// Keep only the heartbeats where the status changes between UP and DOWN
-	// (PENDING is skipped). Each DOWN row then starts an outage, and the
-	// UP row after it ends that outage.
-	rows, err := d.QueryContext(ctx, `
-		SELECT time, status, message FROM (
-			SELECT time, status, message, lag(status) OVER (ORDER BY time, rowid) AS prev
+	// (PENDING is skipped). Each DOWN row then starts an outage, and the UP
+	// row after it ends that outage. The inner query also reads the last UP
+	// or DOWN row before since, so a DOWN row just after since that
+	// continues an older outage is not taken as a new start.
+	changes, err := queryRows(ctx, d, scanHeartbeat, `
+		SELECT `+heartbeatColumns+` FROM (
+			SELECT *, lag(status) OVER (ORDER BY time, rowid) AS prev
 			FROM heartbeat
-			WHERE monitor_id = ? AND status IN (0, 1) AND time >= ?
+			WHERE monitor_id = ?1 AND status IN (0, 1)
+			  AND time >= coalesce((SELECT max(time) FROM heartbeat
+			                        WHERE monitor_id = ?1 AND status IN (0, 1) AND time < ?2), ?2)
 		)
-		WHERE prev IS NULL OR status != prev
-		ORDER BY time`, monitorID, since.Unix())
+		WHERE time >= ?2 AND (prev IS NULL OR status != prev)
+		ORDER BY time`, monitorID, unixOrZero(since))
 	if err != nil {
-		return nil, fmt.Errorf("list outages: %w", err)
+		return nil, fmt.Errorf("outages of monitor %d: %w", monitorID, err)
 	}
-	defer rows.Close()
 
 	var outages []Outage
-	for rows.Next() {
-		var (
-			unix    int64
-			status  Status
-			message sql.NullString
-		)
-		if err := rows.Scan(&unix, &status, &message); err != nil {
-			return nil, fmt.Errorf("list outages: %w", err)
-		}
-		t := time.Unix(unix, 0).UTC()
+	for _, hb := range changes {
 		switch {
-		case status == StatusDown:
-			outages = append(outages, Outage{Start: t, Message: message.String})
-		case len(outages) > 0 && outages[len(outages)-1].End == nil:
-			outages[len(outages)-1].End = &t
+		case hb.Status == StatusDown:
+			outages = append(outages, Outage{Start: hb.Time, Message: hb.Message})
+		case len(outages) > 0:
+			outages[len(outages)-1].End = &hb.Time
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list outages: %w", err)
 	}
 
-	// Newest first, then apply the limit.
-	slices.Reverse(outages)
-	if len(outages) > limit {
-		outages = outages[:limit]
-	}
-	return outages, nil
+	slices.Reverse(outages) // newest first
+	return outages[:min(limit, len(outages))], nil
 }

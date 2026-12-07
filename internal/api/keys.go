@@ -1,11 +1,11 @@
 package api
 
 import (
-	"errors"
+	"encoding/base64"
+	"encoding/hex"
 	"net/http"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/cwebb612/we-up/internal/db"
 )
@@ -31,11 +31,7 @@ func (s *server) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	out := make([]apiKeyJSON, 0, len(keys))
-	for _, k := range keys {
-		out = append(out, toAPIKeyJSON(k))
-	}
-	writeData(w, http.StatusOK, out)
+	writeData(w, http.StatusOK, mapSlice(keys, toAPIKeyJSON))
 }
 
 // createAPIKey makes a new key. The full key is in this response only.
@@ -48,8 +44,8 @@ func (s *server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" || utf8.RuneCountInString(in.Name) > 100 {
-		writeError(w, http.StatusBadRequest, "name: must be 1 to 100 characters")
+	if msg := validName(in.Name); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 
@@ -74,14 +70,30 @@ func (s *server) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := s.db.DeleteAPIKey(r.Context(), id)
-	if errors.Is(err, db.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "api key not found")
-		return
-	}
-	if err != nil {
-		s.serverError(w, r, err)
+	if err := s.db.DeleteAPIKey(r.Context(), id); err != nil {
+		s.dbError(w, r, err, "api key", id)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// API keys look like wu_<8 hex chars>_<43 base64url chars>. The prefix is
+// public (shown in the UI, used for lookup); only a hash of the whole key
+// is stored.
+const (
+	apiKeyStart     = "wu_"
+	apiKeyPrefixLen = 8
+)
+
+func newAPIKey() (key, prefix string) {
+	prefix = hex.EncodeToString(randomBytes(apiKeyPrefixLen / 2))
+	return apiKeyStart + prefix + "_" + base64.RawURLEncoding.EncodeToString(randomBytes(32)), prefix
+}
+
+func apiKeyPrefix(key string) (string, bool) {
+	rest, ok := strings.CutPrefix(key, apiKeyStart)
+	if !ok || len(rest) < apiKeyPrefixLen+2 || rest[apiKeyPrefixLen] != '_' {
+		return "", false
+	}
+	return rest[:apiKeyPrefixLen], true
 }

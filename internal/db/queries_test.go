@@ -129,6 +129,59 @@ func TestDownSince(t *testing.T) {
 	}
 }
 
+func TestOutages(t *testing.T) {
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	at := func(min int) time.Time { return base.Add(time.Duration(min) * time.Minute) }
+	const (
+		U = StatusUp
+		D = StatusDown
+		P = StatusPending
+	)
+
+	type span struct{ start, end int } // minutes; end -1 = ongoing
+	cases := []struct {
+		name  string
+		beats []Status // one per minute from base
+		since int      // minutes; -1 = no bound
+		limit int
+		want  []span // newest first
+	}{
+		{"no heartbeats", nil, -1, 10, nil},
+		{"never down", []Status{U, P, U}, -1, 10, nil},
+		{"pending does not end an outage", []Status{U, D, P, D, U}, -1, 10, []span{{1, 4}}},
+		{"ongoing", []Status{U, D, D}, -1, 10, []span{{1, -1}}},
+		{"two, newest first", []Status{D, U, D, U}, -1, 10, []span{{2, 3}, {0, 1}}},
+		{"limit", []Status{D, U, D, U}, -1, 1, []span{{2, 3}}},
+		{"since skips an outage that started before it", []Status{D, D, U, D}, 1, 10, []span{{3, -1}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := openTemp(t)
+			m := newMonitor(t, d, true)
+			for i, st := range c.beats {
+				beat(d, t, m.ID, at(i), st)
+			}
+			since := time.Time{}
+			if c.since >= 0 {
+				since = at(c.since)
+			}
+			got, err := d.Outages(context.Background(), m.ID, since, c.limit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != len(c.want) {
+				t.Fatalf("got %d outages %+v, want %d", len(got), got, len(c.want))
+			}
+			for i, w := range c.want {
+				ended := got[i].End != nil
+				if !got[i].Start.Equal(at(w.start)) || ended != (w.end >= 0) || (ended && !got[i].End.Equal(at(w.end))) {
+					t.Errorf("outage %d = %v to %v, want minute %d to %d", i, got[i].Start, got[i].End, w.start, w.end)
+				}
+			}
+		})
+	}
+}
+
 func TestPruneHeartbeats(t *testing.T) {
 	d := openTemp(t)
 	a := newMonitor(t, d, true)

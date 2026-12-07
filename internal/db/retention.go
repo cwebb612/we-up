@@ -45,20 +45,16 @@ func (d *DB) PruneHeartbeats(ctx context.Context, cutoff time.Time) (int64, erro
 }
 
 func (d *DB) monitorIDs(ctx context.Context) ([]int64, error) {
-	rows, err := d.QueryContext(ctx, `SELECT id FROM monitor ORDER BY id`)
+	scanID := func(row scanner) (int64, error) {
+		var id int64
+		err := row.Scan(&id)
+		return id, err
+	}
+	ids, err := queryRows(ctx, d, scanID, `SELECT id FROM monitor ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("list monitor ids: %w", err)
 	}
-	defer rows.Close()
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("list monitor ids: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	return ids, nil
 }
 
 // RunRetention prunes heartbeats older than retentionDays once at start-up

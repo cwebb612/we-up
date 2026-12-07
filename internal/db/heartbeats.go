@@ -57,11 +57,29 @@ type Heartbeat struct {
 	Message   string
 }
 
+const heartbeatColumns = `monitor_id, time, status, fail_count, latency_ms, message`
+
+func scanHeartbeat(row scanner) (Heartbeat, error) {
+	var (
+		hb      Heartbeat
+		unix    int64
+		latency sql.NullInt64
+		message sql.NullString
+	)
+	if err := row.Scan(&hb.MonitorID, &unix, &hb.Status, &hb.FailCount, &latency, &message); err != nil {
+		return Heartbeat{}, err
+	}
+	hb.Time = fromUnix(unix)
+	if latency.Valid {
+		hb.LatencyMs = &latency.Int64
+	}
+	hb.Message = message.String
+	return hb, nil
+}
+
 // InsertHeartbeat stores one check result.
 func (d *DB) InsertHeartbeat(ctx context.Context, hb Heartbeat) error {
-	_, err := d.ExecContext(ctx, `
-		INSERT INTO heartbeat (monitor_id, time, status, fail_count, latency_ms, message)
-		VALUES (?, ?, ?, ?, ?, ?)`,
+	_, err := d.ExecContext(ctx, `INSERT INTO heartbeat (`+heartbeatColumns+`) VALUES (?, ?, ?, ?, ?, ?)`,
 		hb.MonitorID, hb.Time.Unix(), hb.Status, hb.FailCount, hb.LatencyMs, nullString(hb.Message))
 	if err != nil {
 		return fmt.Errorf("insert heartbeat: %w", err)
@@ -77,48 +95,20 @@ func (d *DB) RecentHeartbeats(ctx context.Context, monitorID int64, limit int) (
 // Heartbeats returns the newest `limit` heartbeats of a monitor between since
 // and until (both inclusive; a zero time means no bound), oldest first.
 func (d *DB) Heartbeats(ctx context.Context, monitorID int64, since, until time.Time, limit int) ([]Heartbeat, error) {
-	sinceUnix, untilUnix := int64(0), int64(math.MaxInt64)
-	if !since.IsZero() {
-		sinceUnix = since.Unix()
-	}
+	untilUnix := int64(math.MaxInt64)
 	if !until.IsZero() {
 		untilUnix = until.Unix()
 	}
-
-	rows, err := d.QueryContext(ctx, `
-		SELECT monitor_id, time, status, fail_count, latency_ms, message
-		FROM heartbeat
+	beats, err := queryRows(ctx, d, scanHeartbeat, `
+		SELECT `+heartbeatColumns+` FROM heartbeat
 		WHERE monitor_id = ? AND time BETWEEN ? AND ?
 		ORDER BY time DESC, rowid DESC
-		LIMIT ?`, monitorID, sinceUnix, untilUnix, limit)
+		LIMIT ?`, monitorID, unixOrZero(since), untilUnix, limit)
 	if err != nil {
-		return nil, fmt.Errorf("list heartbeats: %w", err)
+		return nil, fmt.Errorf("list heartbeats of monitor %d: %w", monitorID, err)
 	}
-	defer rows.Close()
-
-	var out []Heartbeat
-	for rows.Next() {
-		var (
-			hb      Heartbeat
-			unix    int64
-			latency sql.NullInt64
-			message sql.NullString
-		)
-		if err := rows.Scan(&hb.MonitorID, &unix, &hb.Status, &hb.FailCount, &latency, &message); err != nil {
-			return nil, fmt.Errorf("list heartbeats: %w", err)
-		}
-		hb.Time = time.Unix(unix, 0).UTC()
-		if latency.Valid {
-			hb.LatencyMs = &latency.Int64
-		}
-		hb.Message = message.String
-		out = append(out, hb)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list heartbeats: %w", err)
-	}
-	slices.Reverse(out) // oldest first
-	return out, nil
+	slices.Reverse(beats) // oldest first
+	return beats, nil
 }
 
 // DownSince returns the start of a monitor's current outage: the first DOWN
@@ -132,10 +122,18 @@ func (d *DB) DownSince(ctx context.Context, monitorID int64) (time.Time, error) 
 		  AND time > coalesce((SELECT max(time) FROM heartbeat WHERE monitor_id = ?1 AND status != 0), -1)`,
 		monitorID).Scan(&since)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("down since: %w", err)
+		return time.Time{}, fmt.Errorf("down since of monitor %d: %w", monitorID, err)
 	}
-	if !since.Valid {
-		return time.Time{}, nil
+	if t := fromUnixNull(since); t != nil {
+		return *t, nil
 	}
-	return time.Unix(since.Int64, 0).UTC(), nil
+	return time.Time{}, nil
+}
+
+// unixOrZero turns the zero time into 0 (the start of all stored data).
+func unixOrZero(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.Unix()
 }
