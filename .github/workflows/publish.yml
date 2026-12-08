@@ -1,7 +1,7 @@
 name: Publish to Docker Hub
 
-# Runs only when a GitHub release is published (for example the draft that
-# release.yml makes). It builds the release tag and pushes the image.
+# Runs only when a GitHub release is published. The owner makes the release
+# from a tag that release.yml pushed. It builds that tag and pushes the image.
 
 on:
   release:

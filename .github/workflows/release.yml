@@ -1,8 +1,8 @@
 name: PR Merge Versioning
 
-# A merged pull request with a bump label gets the next version tag and a
-# draft GitHub release. Nothing is deployed here: publishing the draft starts
-# publish.yml.
+# A merged pull request with a bump label gets the next version tag. That is
+# all: the owner makes the GitHub release from the tag, and publishing it
+# starts publish.yml.
 
 on:
   pull_request:
@@ -47,13 +47,9 @@ jobs:
           echo "version=v$major.$minor.$patch" >> "$GITHUB_OUTPUT"
           echo "Version: ${latest:-none} -> v$major.$minor.$patch"
 
-      # The tag is pushed first because a draft release does not create its
-      # tag, and the next run reads the latest version from the tags.
-      - name: Push the tag and create a draft release
+      - name: Push the tag
         env:
-          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.next.outputs.version }}
         run: |
           git tag "$VERSION"
           git push origin "$VERSION"
-          gh release create "$VERSION" --verify-tag --draft --title "$VERSION" --generate-notes
