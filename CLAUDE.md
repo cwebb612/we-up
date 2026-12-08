@@ -78,10 +78,14 @@ Read sections 1 and 3 before you change behavior.
 ## Commands
 
 ```sh
-make check   # gofmt, go vet, UI type-check, all Go tests with -race (run before every commit)
-make build   # UI + bin/we-up
+make check   # gofmt, go vet, UI type-check, all Go tests with -race (run before every commit; CI runs it on every PR)
+make build   # UI + bin/we-up (needs Go 1.27+ and Node 22+)
+make docker  # local image chartester/we-up:latest; docker compose up -d then uses it
 make help    # everything else
 ```
+
+For UI work, run `./bin/we-up` and, in another terminal, `cd ui && npm run dev`.
+Vite proxies `/api` and `/healthz` to port 3001.
 
 ## Workflow
 
@@ -90,5 +94,7 @@ make help    # everything else
 - A pull request gets one release label: `bump:patch` (fix), `bump:minor`
   (feature), or `bump:major` (breaking change). Merging it
   tags, releases, and publishes to Docker Hub (`.github/workflows/`).
-  Never create tags or releases by hand.
+  Never create tags or releases by hand. To publish an existing tag again,
+  run the "Publish to Docker Hub" workflow by hand. Publishing uses the
+  repository variable `DOCKER_USERNAME` and the secret `DOCKER_TOKEN`.
 - Do not start dev servers or browser tests; the owner does manual testing.
