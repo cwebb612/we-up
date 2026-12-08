@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,8 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/cwebb612/we-up/internal/alert"
 	"github.com/cwebb612/we-up/internal/api"
@@ -58,8 +61,10 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) er
 		return serve(ctx, cfg, stderr)
 	case "healthcheck":
 		return healthcheck(cfg.Port)
+	case "reset-password":
+		return resetPassword(context.Background(), cfg.DataDir, stdout)
 	default:
-		return fmt.Errorf("unknown command %q (commands: healthcheck, version)", command)
+		return fmt.Errorf("unknown command %q (commands: healthcheck, reset-password, version)", command)
 	}
 }
 
@@ -135,5 +140,28 @@ func healthcheck(port int) error {
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("healthcheck: %s returned %s", url, response.Status)
 	}
+	return nil
+}
+
+func resetPassword(ctx context.Context, dataDir string, stdout io.Writer) error {
+	database, err := db.Open(ctx, dataDir)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+
+	password := rand.Text()
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return fmt.Errorf("reset password: %w", err)
+	}
+	username, err := database.ResetPassword(ctx, string(hash))
+	if errors.Is(err, db.ErrNotFound) {
+		return errors.New("there is no admin account yet: open the web UI to create one")
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "New password for %s: %s\nEvery browser is logged out. Save the password now: it is not shown again.\n", username, password)
 	return nil
 }

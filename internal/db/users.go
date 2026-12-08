@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -81,4 +82,29 @@ func (database *DB) DeleteSession(ctx context.Context, tokenHash string) error {
 		return fmt.Errorf("delete session: %w", err)
 	}
 	return nil
+}
+
+// ResetPassword also deletes every session, so whoever holds an old login
+// cookie is logged out with the old password.
+func (database *DB) ResetPassword(ctx context.Context, passwordHash string) (username string, err error) {
+	tx, err := database.BeginTx(ctx, nil)
+	if err != nil {
+		return "", fmt.Errorf("reset password: %w", err)
+	}
+	defer tx.Rollback()
+
+	err = tx.QueryRowContext(ctx, `UPDATE user SET password_hash = ? RETURNING username`, passwordHash).Scan(&username)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("reset password: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM session`); err != nil {
+		return "", fmt.Errorf("reset password: delete sessions: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("reset password: %w", err)
+	}
+	return username, nil
 }

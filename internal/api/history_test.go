@@ -117,11 +117,14 @@ func TestMonitorLatency(t *testing.T) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 
-	if got := expect[[]latencyPointJSON](t, app.do("GET", path+"?window=7d", nil, session(cookie)), 200); len(got) == 0 || len(got) > 2 {
-		t.Fatalf("7d: got %+v, want 1 or 2 points", got)
+	for _, window := range []string{"7d", "30d", "90d"} {
+		got := expect[[]latencyPointJSON](t, app.do("GET", path+"?window="+window, nil, session(cookie)), 200)
+		if len(got) == 0 || len(got) > 2 {
+			t.Fatalf("%s: got %+v, want 1 or 2 points", window, got)
+		}
 	}
-	if rec := app.do("GET", path+"?window=1y", nil, session(cookie)); rec.Code != 400 {
-		t.Fatalf("bad window: %d, want 400", rec.Code)
+	if response := app.do("GET", path+"?window=1y", nil, session(cookie)); response.Code != 400 {
+		t.Fatalf("bad window: %d, want 400", response.Code)
 	}
 }
 

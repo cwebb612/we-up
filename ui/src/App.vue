@@ -3,7 +3,7 @@ import { computed, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { logout, session } from './auth'
 import MonitorList from './components/MonitorList.vue'
-import { startPolling, stopPolling } from './live'
+import { live, startPolling, stopPolling } from './live'
 
 const route = useRoute()
 const router = useRouter()
@@ -11,6 +11,11 @@ const router = useRouter()
 const loggedInLayout = computed(() => !route.meta.public && session.username !== '')
 
 watch(loggedInLayout, (loggedIn) => (loggedIn ? startPolling() : stopPolling()), { immediate: true })
+
+watch(
+  () => live.monitors.filter((monitor) => monitor.status === 'down').length,
+  (downCount) => (document.title = downCount > 0 ? `(${downCount} down) We Up` : 'We Up'),
+)
 
 async function onLogout() {
   await logout()

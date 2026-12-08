@@ -10,17 +10,19 @@ import { findMonitor, live, refresh } from '../live'
 const props = defineProps<{ id: number }>()
 const router = useRouter()
 
-const windows: Window[] = ['24h', '7d', '30d', '90d']
-const chartWindows: { name: Window; ms: number }[] = [
-  { name: '24h', ms: 86_400_000 },
-  { name: '7d', ms: 7 * 86_400_000 },
+const day = 86_400_000
+const windows: { name: Window; ms: number }[] = [
+  { name: '24h', ms: day },
+  { name: '7d', ms: 7 * day },
+  { name: '30d', ms: 30 * day },
+  { name: '90d', ms: 90 * day },
 ]
 
 const fetched = ref<Monitor>()
 const stats = ref<Stats>()
 const outages = ref<Outage[]>([])
 const points = ref<LatencyPoint[]>([])
-const chartWindow = ref(chartWindows[0]!)
+const chartWindow = ref(windows[0]!)
 const chartTo = ref(Date.now())
 const error = ref('')
 const notFound = ref(false)
@@ -84,7 +86,7 @@ async function remove() {
 <template>
   <section v-if="notFound" class="card">
     <h1>Monitor not found</h1>
-    <loadedPoints><RouterLink to="/">Go to the dashboard</RouterLink></loadedPoints>
+    <p><RouterLink to="/">Go to the dashboard</RouterLink></p>
   </section>
 
   <div v-else-if="monitor" class="stack">
@@ -92,9 +94,9 @@ async function remove() {
       <div class="title">
         <div>
           <h1><span class="dot" :class="monitor.status" /> {{ monitor.name }}</h1>
-          <loadedPoints class="muted">
+          <p class="muted">
             {{ monitor.type.toUpperCase() }} · <code>{{ monitor.target }}</code> · every {{ duration(monitor.interval_s) }}
-          </loadedPoints>
+          </p>
         </div>
         <div class="actions">
           <RouterLink :to="`/monitors/${monitor.id}/edit`" class="btn">Edit</RouterLink>
@@ -104,22 +106,22 @@ async function remove() {
         </div>
       </div>
 
-      <loadedPoints class="now">
-        <strong>{{ monitor.status }}</strong>
+      <p class="now">
+        <strong :class="`status-${monitor.status}`">{{ monitor.status }}</strong>
         <span class="muted"> · checked {{ ago(monitor.last_check_at) }} · {{ ms(monitor.latency_ms) }}</span>
         <span v-if="monitor.message" class="muted"> · {{ monitor.message }}</span>
-      </loadedPoints>
+      </p>
       <HeartbeatBar :beats="live.beats[monitor.id] ?? []" />
-      <loadedPoints v-if="error" class="error">{{ error }}</loadedPoints>
+      <p v-if="error" class="error">{{ error }}</p>
     </section>
 
     <section class="card">
       <h2>Uptime</h2>
       <div class="tiles">
-        <div v-for="period in windows" :key="period" class="tile">
-          <span class="muted">{{ period }}</span>
-          <strong>{{ percent(stats?.uptime[period] ?? null) }}</strong>
-          <span class="muted">{{ ms(stats?.latency_ms[period] ?? null) }} avg</span>
+        <div v-for="period in windows" :key="period.name" class="tile">
+          <span class="muted">{{ period.name }}</span>
+          <strong>{{ percent(stats?.uptime[period.name] ?? null) }}</strong>
+          <span class="muted">{{ ms(stats?.latency_ms[period.name] ?? null) }} avg</span>
         </div>
         <div v-if="monitor.cert_expires_at && certDays !== null" class="tile">
           <span class="muted">Certificate</span>
@@ -134,7 +136,7 @@ async function remove() {
         <h2>Latency</h2>
         <div class="actions">
           <button
-            v-for="period in chartWindows"
+            v-for="period in windows"
             :key="period.name"
             class="btn"
             :class="{ primary: chartWindow.name === period.name }"
@@ -149,7 +151,7 @@ async function remove() {
 
     <section class="card">
       <h2>Recent outages</h2>
-      <loadedPoints v-if="outages.length === 0" class="muted">No outages.</loadedPoints>
+      <p v-if="outages.length === 0" class="muted">No outages.</p>
       <table v-else>
         <thead>
           <tr><th>Started</th><th>Lasted</th><th>Error</th></tr>
@@ -168,8 +170,8 @@ async function remove() {
     </section>
   </div>
 
-  <loadedPoints v-else-if="error" class="card error">{{ error }}</loadedPoints>
-  <loadedPoints v-else class="card muted">Loading…</loadedPoints>
+  <p v-else-if="error" class="card error">{{ error }}</p>
+  <p v-else class="card muted">Loading…</p>
 </template>
 
 <style scoped>
