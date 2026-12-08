@@ -6,34 +6,31 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Existing tag to publish, for example v1.2.3
+        description: 'Image version (e.g., v1.2.3)'
         required: true
-  workflow_call:
-    inputs:
-      version:
-        required: true
-        type: string
 
 jobs:
   build_and_push:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    env:
-      VERSION: ${{ inputs.version || github.event.release.tag_name }}
     steps:
-      - name: Checkout the tag
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ env.VERSION }}
-
-      - name: Set image tags
-        id: image
+      - name: Resolve version
+        id: version
         run: |
-          echo "Publishing $VERSION"
-          echo "version=${VERSION#v}" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "release" ]; then
+            echo "version=${{ github.event.release.tag_name }}" >> $GITHUB_OUTPUT
+          else
+            echo "version=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
+          fi
 
-      # No QEMU: the Dockerfile cross-compiles, so no step runs on the target CPU.
+      - name: Print version
+        run: echo "Publishing version ${{ steps.version.outputs.version }}"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -46,12 +43,8 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: VERSION=${{ env.VERSION }}
           tags: |
-            chartester/we-up:${{ steps.image.outputs.version }}
+            chartester/we-up:${{ steps.version.outputs.version }}
             chartester/we-up:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
