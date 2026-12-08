@@ -1,13 +1,19 @@
 name: PR Merge Versioning
 
+# A merged pull request with a bump label gets the next version tag and a
+# draft GitHub release. Nothing is deployed here: publishing the draft starts
+# publish.yml.
+
 on:
   pull_request:
-    types:
-      - closed
+    types: [closed]
     branches: [main]
 
+concurrency:
+  group: release
+
 jobs:
-  bump:
+  version:
     if: |
       github.event.pull_request.merged == true &&
       (
@@ -16,32 +22,38 @@ jobs:
         contains(github.event.pull_request.labels.*.name, 'bump:major')
       )
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
-          token: ${{ secrets.PAT_TOKEN }}
 
-      - name: Configure git
+      - name: Find the next version
+        id: next
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          latest=$(git tag --list 'v*.*.*' --sort=-v:refname | head -n 1)
+          IFS=. read -r major minor patch <<< "${latest:-v0.0.0}"
+          major=${major#v}
+          case " $LABELS " in
+            *" bump:major "*) major=$((major + 1)); minor=0; patch=0 ;;
+            *" bump:minor "*) minor=$((minor + 1)); patch=0 ;;
+            *) patch=$((patch + 1)) ;;
+          esac
+          echo "version=v$major.$minor.$patch" >> "$GITHUB_OUTPUT"
+          echo "Version: ${latest:-none} -> v$major.$minor.$patch"
 
-      - name: Determine bump level
-        id: bump
+      # The tag is pushed first because a draft release does not create its
+      # tag, and the next run reads the latest version from the tags.
+      - name: Push the tag and create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.next.outputs.version }}
         run: |
-          if ${{ contains(github.event.pull_request.labels.*.name, 'bump:major') }}; then
-            echo "level=major" >> $GITHUB_OUTPUT
-          elif ${{ contains(github.event.pull_request.labels.*.name, 'bump:minor') }}; then
-            echo "level=minor" >> $GITHUB_OUTPUT
-          else
-            echo "level=patch" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Bump version
-        run: |
-          npm version ${{ steps.bump.outputs.level }} -m "chore: release v%s"
-
-      - name: Push commit and tag
-        run: git push --follow-tags
+          git tag "$VERSION"
+          git push origin "$VERSION"
+          gh release create "$VERSION" --verify-tag --draft --title "$VERSION" --generate-notes
