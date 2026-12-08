@@ -58,7 +58,7 @@ everywhere that limit allows.
 | Logging | `log/slog` | Stdlib |
 | Frontend | **Vue 3 + Vite + TypeScript**, plain CSS | Small |
 | Chart | Plain SVG, no library | One line chart is all we need; the server sends at most 144 points |
-| UI routing | `vue-router` | Five screens |
+| UI routing | `vue-router` | Seven screens |
 | Live updates | UI polls the API every 10 s | No event bus, no SSE, no WebSocket |
 | Packaging | One Dockerfile + `docker-compose.yml` | That is how it runs in the rack |
 
@@ -311,18 +311,43 @@ Discord/Slack need their own format; add a `format` field to `webhook` later if 
 
 ## 7. Web UI
 
-Five screens: monitor list on the left, detail on the right.
+Full-width pages with a top bar: **Monitors**, **Webhooks**, **API keys**.
+The UI says "webhook" for every alert, because that is the only channel. The UI
+speaks in situations, not protocols: "website", "service on a port", "device on
+the network" instead of HTTP, TCP, and ping.
 
 1. **Setup / Login** — first run creates the admin user; later runs show login.
-2. **Dashboard** — list of monitors with name, status dot, heartbeat bar (last 100
-   beats), 24 h uptime. Summary counts at the top. On load it calls `/monitors`
-   and `/heartbeats/recent`; every 10 s it calls `/monitors` and
-   `/heartbeats/recent?since=<last beat time>`.
-3. **Monitor detail** — status, uptime 24 h/7 d/30 d/90 d, latency chart (SVG,
-   24 h / 7 d / 30 d / 90 d toggle, from `/latency`), cert expiry date, recent outages. Buttons: edit, pause/resume, delete.
-4. **Add / edit monitor** — name, type, target, interval, timeout, retries; keyword and
-   ignore TLS for HTTP.
-5. **Settings** — webhooks (add, edit, test, delete) and API keys (create, revoke).
+2. **Monitors (dashboard)** — a headline sentence ("All 12 monitors are up" or
+   "1 of 12 monitors is down"), then four overview tiles computed from
+   `/monitors` (counts by status; average 24 h uptime and the lowest monitor;
+   the down monitors, longest outage first, with a link to it; the next
+   certificate expiry), then three groups: **Needs attention** (down,
+   or failing with retries left) with the check message and a likely cause,
+   **Up** with heartbeat bar (last 100 beats), 24 h uptime, and response time,
+   and **Paused**. A filter box shows above 8 monitors. On load it
+   calls `/monitors` and `/heartbeats/recent`; every 10 s it calls `/monitors`
+   and `/heartbeats/recent?since=<last beat time>`.
+3. **Monitor detail** — data first, few words. Boxes for type, interval, and
+   target. A status panel with the state ("Up", "Failing", "Down for 5m",
+   "Waiting for first check") and figures: failed checks (when failing),
+   response time, last check, 24 h uptime. When it is not up: the raw check
+   message and a likely cause for common errors (DNS, refused, timeout, TLS,
+   ping not allowed). Then the heartbeat bar, tiles for uptime and average
+   latency over 24 h/7 d/30 d/90 d plus a certificate tile (days left, expiry
+   date), the response-time chart (SVG, from `/latency`), and outages.
+   Buttons: pause/resume, edit. While a new monitor waits for its first
+   check, the page polls every 2 s.
+4. **Add / edit monitor** — first "What do you want to watch?" (three cards),
+   then the address with a warning when it does not fit the choice, then an
+   optional name (default: the host name). Website options (keyword, accept any
+   certificate) and timing (interval, "alert after N failed checks" = retries + 1,
+   timeout) are folded away with a one-line summary. Delete is on the edit page.
+5. **Webhooks** — add (sends a test at once), edit, test, pause, delete. A
+   **Documentation** button opens `/webhooks/reference`: when each event
+   is sent, the retry schedule, an example body, what each field holds, and a
+   link to the API docs (API.md on GitHub).
+6. **API keys** — create (read-only unless "Allow changes"), copy once, revoke.
+   An **API docs** button opens API.md on GitHub.
 
 Built size target: under 150 KB gzip.
 

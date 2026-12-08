@@ -12,6 +12,8 @@
   --link: #1f9e5a;
 
   --radius: 10px;
+  --page-width: 1100px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 15px;
   line-height: 1.5;
@@ -69,6 +71,7 @@ a {
   border-radius: 50%;
   background: var(--paused);
 }
+.dot.big { width: 14px; height: 14px; flex: none; }
 .dot.up { background: var(--up); }
 .dot.down { background: var(--down); }
 .dot.pending { background: var(--pending); }
@@ -117,7 +120,7 @@ h2 {
 }
 .field label { font-weight: 600; }
 .field .hint { font-size: 0.85rem; color: var(--text-muted); }
-.check { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+.check { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 14px; }
 
 input,
 select {
@@ -127,6 +130,77 @@ select {
   background: var(--bg);
   color: var(--text);
   font: inherit;
+}
+
+select {
+  appearance: none;
+  padding-right: 32px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%23808080' stroke-width='1.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  cursor: pointer;
+}
+
+.check input {
+  margin-top: 4px;
+}
+.check .hint {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.page-head h1,
+.page-head h2 {
+  margin: 0;
+}
+
+.back {
+  display: inline-block;
+  margin-bottom: 12px;
+  color: var(--text-muted);
+  text-decoration: none;
+}
+.back:hover { color: var(--text); }
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  cursor: pointer;
+}
+.link-button:hover { text-decoration: underline; }
+
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+}
+.segmented button {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.segmented button[aria-pressed='true'] {
+  background: var(--bg);
+  color: var(--text);
+  font-weight: 600;
 }
 
 .actions {
@@ -155,7 +229,7 @@ th { font-size: 0.85rem; color: var(--text-muted); font-weight: 600; }
 }
 
 code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--mono);
   font-size: 0.9em;
   word-break: break-all;
 }
