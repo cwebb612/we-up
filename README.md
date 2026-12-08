@@ -6,7 +6,7 @@ Inspired by [Uptime Kuma](https://github.com/louislam/uptime-kuma).
 
 It checks HTTP(S), TCP ports, and ping, and keeps 90 days of history. It alerts
 a webhook when a monitor goes down or comes back up, and 14, 7, and 1 days
-before an HTTPS certificate expires. [PLAN.md](PLAN.md) has the full design.
+before an HTTPS certificate expires. [DESIGN.md](DESIGN.md) has the full design.
 
 ## Run it with Docker
 

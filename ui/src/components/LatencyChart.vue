@@ -9,24 +9,33 @@ const WIDTH = 600
 const HEIGHT = 160
 
 const maxMs = computed(() => Math.max(1, ...props.points.map((point) => point.latency_ms)))
-
-const line = computed(() =>
-  props.points
-    .map((point) => {
-      const x = ((Date.parse(point.time) - props.from) / (props.to - props.from)) * WIDTH
-      const y = HEIGHT - (point.latency_ms / maxMs.value) * (HEIGHT - 10)
-      return `${x.toFixed(1)},${y.toFixed(1)}`
-    })
-    .join(' '),
+const averageMs = computed(() =>
+  Math.round(props.points.reduce((sum, point) => sum + point.latency_ms, 0) / Math.max(1, props.points.length)),
 )
+
+const coordinates = computed(() =>
+  props.points.map((point) => ({
+    x: ((Date.parse(point.time) - props.from) / (props.to - props.from)) * WIDTH,
+    y: HEIGHT - (point.latency_ms / maxMs.value) * (HEIGHT - 10),
+  })),
+)
+
+const line = computed(() => coordinates.value.map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '))
+
+const area = computed(() => {
+  const first = coordinates.value[0]?.x ?? 0
+  const last = coordinates.value.at(-1)?.x ?? 0
+  return `${first.toFixed(1)},${HEIGHT} ${line.value} ${last.toFixed(1)},${HEIGHT}`
+})
 </script>
 
 <template>
   <div class="chart">
-    <point v-if="points.length === 0" class="muted empty">No latency data in this period.</point>
+    <p v-if="points.length === 0" class="muted empty">No latency data in this period.</p>
     <template v-else>
-      <span class="label top">{{ maxMs }} ms</span>
+      <span class="label top">max {{ maxMs }} ms · avg {{ averageMs }} ms</span>
       <svg :viewBox="`0 0 ${WIDTH} ${HEIGHT}`" preserveAspectRatio="none" role="img" aria-label="Latency chart">
+        <polygon :points="area" class="fill" />
         <polyline :points="line" fill="none" stroke="var(--up)" stroke-width="2" vector-effect="non-scaling-stroke" />
       </svg>
       <div class="axis muted">
@@ -55,6 +64,11 @@ svg {
   left: 0;
   font-size: 0.8rem;
   color: var(--text-muted);
+}
+
+.fill {
+  fill: var(--up);
+  opacity: 0.15;
 }
 
 .axis {
