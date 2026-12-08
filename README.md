@@ -138,6 +138,7 @@ Run the Go server (`make build-go && ./bin/we-up`) and, in another terminal,
 `cd ui && npm run dev`. Vite proxies `/api` and `/healthz` to port 3001.
 
 `make check` runs gofmt, `go vet`, the UI type-check, and all Go tests.
+The [Check workflow](.github/workflows/check.yml) runs it on every pull request.
 Read [CLAUDE.md](CLAUDE.md) before you change code: it has the conventions.
 
 ### Releases

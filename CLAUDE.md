@@ -78,7 +78,7 @@ Read sections 1 and 3 before you change behavior.
 ## Commands
 
 ```sh
-make check   # gofmt, go vet, UI type-check, all Go tests with -race (run before every commit)
+make check   # gofmt, go vet, UI type-check, all Go tests with -race (run before every commit; CI runs it on every PR)
 make build   # UI + bin/we-up
 make help    # everything else
 ```
