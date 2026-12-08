@@ -86,4 +86,8 @@ make help    # everything else
 ## Workflow
 
 - One milestone or one fix per branch and pull request. Do not mix them.
+- A pull request gets one release label: `bump:patch` (fix), `bump:minor`
+  (feature or milestone), or `bump:major` (breaking change). Merging it
+  tags, releases, and publishes to Docker Hub (`.github/workflows/`).
+  Never create tags or releases by hand.
 - Do not start dev servers or browser tests; the owner does manual testing.

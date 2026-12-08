@@ -1,14 +1,38 @@
+# We Up: self-hosted uptime monitor. Image: https://hub.docker.com/r/chartester/we-up
+#
+# This file is all you need. No source code, no build.
+#
+# Install:
+#   mkdir we-up && cd we-up
+#   curl -fsSLO https://raw.githubusercontent.com/cwebb612/we-up/main/docker-compose.yml
+#   docker compose up -d
+#   Open http://<host>:3001 and create the admin account.
+#
+# Upgrade (take a backup first; database changes apply at start-up):
+#   docker compose pull && docker compose up -d
+#
+# Back up:
+#   docker compose stop
+#   docker compose cp we-up:/data/we-up.db ./we-up-backup.db
+#   docker compose start
+#
+# Logs:      docker compose logs -f we-up
+# Version:   docker compose exec we-up /we-up version
+# Restore, reverse proxy, and the smoke test: see the README in the repository.
+
 services:
   we-up:
-    build: .
-    image: we-up:latest
+    # "latest" follows every release. Put a version such as 0.1.0 here to
+    # upgrade only when you choose. Versions: https://github.com/cwebb612/we-up/releases
+    image: chartester/we-up:latest
     container_name: we-up
     restart: unless-stopped
     ports:
+      # To use another host port, change only the left number: "8080:3001".
       - "3001:3001"
     environment:
-      WEUP_RETENTION_DAYS: "90"
-      WEUP_LOG_LEVEL: info
+      WEUP_RETENTION_DAYS: "90" # days of check history to keep
+      WEUP_LOG_LEVEL: info # debug, info, warn, or error
     volumes:
       # A named volume works with no setup. To use a host folder instead,
       # replace this with "./data:/data" and run: sudo chown 65532:65532 ./data

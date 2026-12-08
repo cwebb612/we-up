@@ -41,8 +41,8 @@ check: ui/node_modules ## Check formatting, vet, type-check the UI, and test
 fmt: ## Format Go code
 	gofmt -w .
 
-docker: ## Build the Docker image we-up:latest
-	docker build --build-arg VERSION=$(VERSION) -t we-up:latest .
+docker: ## Build the image chartester/we-up:latest locally (with the version stamped)
+	docker build --build-arg VERSION=$(VERSION) -t chartester/we-up:latest .
 
 clean: ## Remove build output (keeps ui/dist/.gitkeep)
 	rm -rf bin
