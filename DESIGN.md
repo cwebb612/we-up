@@ -242,6 +242,9 @@ Six tables. Status changes (outages) are found from heartbeats, not stored separ
 - API keys are created and deleted from the UI (session only).
 - Login is rate limited: 5 failed tries per IP per minute.
 - `/auth/setup` works only while no user exists. Run setup right after the first start.
+- `we-up reset-password` sets a random password, prints it once, and deletes
+  every session. It is a command, not an endpoint, so only someone with access
+  to the host can use it.
 
 ### Endpoints
 
@@ -364,6 +367,7 @@ through the UI or API.
 - Dockerfile: Node stage builds the UI, Go stage builds the binary,
   final image `gcr.io/distroless/static`. Target < 20 MB.
 - Build for the rack's CPU with `make build-arm64` or `make build-amd64`.
+  Outside Docker on Linux, ping needs `sysctl -w net.ipv4.ping_group_range="0 2147483647"`.
 - Docker `HEALTHCHECK` runs `/we-up healthcheck`, which calls the local `/healthz`
   (the image has no shell or curl).
 - Backup: `docker compose stop && docker compose cp we-up:/data/we-up.db ./we-up-backup.db && docker compose start`.
@@ -387,7 +391,7 @@ through the UI or API.
 
 ```
 we-up/
-├── main.go                 # commands (serve, healthcheck, version), start-up, shutdown
+├── main.go                 # commands (serve, healthcheck, reset-password, version), start-up, shutdown
 ├── internal/
 │   ├── config/             # WEUP_* environment variables
 │   ├── db/                 # open, pragmas, migrations/*.sql, queries
