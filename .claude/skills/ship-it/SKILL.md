@@ -47,6 +47,11 @@ Do these steps in order. After each step, give the user a one-line status
      - `## Testing`: the `make check` result and a short manual test
        checklist (what to run, what to enter, what to confirm).
    - End the body with the attribution line the system gives for pull requests.
+   - Add exactly one release label with `--label`: `bump:patch` for a fix,
+     `bump:minor` for a feature or milestone, `bump:major` only for a breaking
+     change (an API or database change that old clients or data cannot use).
+     Say in the final message which label you picked and why.
 
-Do not add version numbers, tags, or labels. Do not merge the pull request.
-Finish with the pull request URL.
+Merging the pull request makes the release (see `.github/workflows/`), so do
+not create tags or releases yourself. Do not merge the pull request.
+Finish with the pull request URL and the version the merge will make.

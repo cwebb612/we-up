@@ -313,7 +313,7 @@ Five screens: monitor list on the left, detail on the right.
    and `/heartbeats/recent`; every 10 s it calls `/monitors` and
    `/heartbeats/recent?since=<last beat time>`.
 3. **Monitor detail** — status, uptime 24 h/7 d/30 d/90 d, latency chart (SVG,
-   24 h / 7 d toggle, from `/latency`), cert expiry date, recent outages. Buttons: edit, pause/resume, delete.
+   24 h / 7 d / 30 d / 90 d toggle, from `/latency`), cert expiry date, recent outages. Buttons: edit, pause/resume, delete.
 4. **Add / edit monitor** — name, type, target, interval, timeout, retries; keyword and
    ignore TLS for HTTP.
 5. **Settings** — webhooks (add, edit, test, delete) and API keys (create, revoke).
@@ -345,8 +345,8 @@ through the UI or API.
   ```yaml
   services:
     we-up:
-      image: we-up:latest
-      build: .
+      image: chartester/we-up:latest
+      build: { context: ., args: { VERSION: "${VERSION:-dev}" } }   # `make docker` sets VERSION
       restart: unless-stopped
       ports: ["3001:3001"]
       volumes: ["we-up-data:/data"]                # named volume, writable by the non-root user
@@ -366,6 +366,9 @@ through the UI or API.
   (the image has no shell or curl).
 - Backup: `docker compose stop && docker compose cp we-up:/data/we-up.db ./we-up-backup.db && docker compose start`.
   Stop first: a running database can have recent writes in `we-up.db-wal`.
+  The README has the restore command (it must `chown` the file to uid 65532).
+- Upgrade: `docker compose pull && docker compose up -d`. Migrations run at start-up.
+- Releases: the version is the git tag. A merged pull request with a `bump:patch`, `bump:minor`, or `bump:major` label makes the next tag and a GitHub release, then `.github/workflows/publish.yml` pushes `chartester/we-up:<version>` and `:latest` (amd64 + arm64) to Docker Hub. No label, no release.
 
 ### Resource targets
 
@@ -391,6 +394,7 @@ we-up/
 │   └── api/                # handlers, auth middleware, SPA fallback to index.html
 ├── ui/                     # Vue 3 + Vite app (see "Web UI code" in CLAUDE.md)
 │   └── embed.go            # package ui: go:embed dist (go:embed cannot reach parent folders)
+├── .github/workflows/      # release.yml (tag + release on merge), publish.yml (Docker Hub)
 ├── Dockerfile
 ├── docker-compose.yml
 ├── Makefile

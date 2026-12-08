@@ -1,7 +1,10 @@
 services:
   we-up:
-    build: .
-    image: we-up:latest
+    build:
+      context: .
+      args:
+        VERSION: ${VERSION:-dev}
+    image: chartester/we-up:latest
     container_name: we-up
     restart: unless-stopped
     ports:
