@@ -93,9 +93,8 @@ Vite proxies `/api` and `/healthz` to port 3001.
   Name the branch `feature-<name>` or `fix-<name>`.
 - A pull request gets one release label: `bump:patch` (fix), `bump:minor`
   (feature), or `bump:major` (breaking change). Merging it pushes the next
-  version tag and makes a draft GitHub release; it deploys nothing
-  (`release.yml`). The owner publishes the draft on GitHub, and only that
-  starts `publish.yml`, which pushes the image to Docker Hub.
-  Never create tags or releases by hand. Publishing uses the
+  version tag and nothing else (`release.yml`). The owner makes the GitHub
+  release from the tag, and only publishing it starts `publish.yml`, which
+  pushes the image to Docker Hub. Never create tags or releases yourself. Publishing uses the
   repository variable `DOCKER_USERNAME` and the secret `DOCKER_TOKEN`.
 - Do not start dev servers or browser tests; the owner does manual testing.

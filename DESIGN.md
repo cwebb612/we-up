@@ -399,7 +399,7 @@ through the UI or API.
   Stop first: a running database can have recent writes in `we-up.db-wal`.
   The README has the restore command (it must `chown` the file to uid 65532).
 - Upgrade: `docker compose pull && docker compose up -d`. Migrations run at start-up.
-- Releases: the version is the git tag. A merged pull request with a `bump:patch`, `bump:minor`, or `bump:major` label pushes the next tag and makes a **draft** GitHub release (`.github/workflows/release.yml`, with the built-in `github.token`; no deploy). No label, no version. When the owner publishes the draft, `.github/workflows/publish.yml` pushes `chartester/we-up:<version without v>` and `:latest` (amd64 + arm64) to Docker Hub. Publishing a release is the only trigger.
+- Releases: the version is the git tag. A merged pull request with a `bump:patch`, `bump:minor`, or `bump:major` label pushes the next tag and does nothing else (`.github/workflows/release.yml`, with the built-in `github.token`). No label, no version. The owner makes the GitHub release from the tag. When it is published, `.github/workflows/publish.yml` pushes `chartester/we-up:<version without v>` and `:latest` (amd64 + arm64) to Docker Hub. Publishing a release is the only trigger.
 
 ### Resource targets
 
@@ -425,7 +425,7 @@ we-up/
 │   └── api/                # handlers, auth middleware, SPA fallback to index.html
 ├── ui/                     # Vue 3 + Vite app (see "Web UI code" in CLAUDE.md)
 │   └── embed.go            # package ui: go:embed dist (go:embed cannot reach parent folders)
-├── .github/workflows/      # release.yml (tag + draft release on merge), publish.yml (Docker Hub on publish)
+├── .github/workflows/      # release.yml (tag on merge), publish.yml (Docker Hub on publish)
 ├── Dockerfile
 ├── docker-compose.yml
 ├── Makefile
