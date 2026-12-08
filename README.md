@@ -8,6 +8,8 @@ Inspired by [Uptime Kuma](https://github.com/louislam/uptime-kuma).
 - Sends a webhook when a monitor goes down or comes back up, and before an HTTPS certificate expires.
 - Has a REST API with API keys.
 
+![Home Page Screenshot](screenshots/home-page-test.png)
+
 ## Install
 
 You need Docker with Compose. The image is
