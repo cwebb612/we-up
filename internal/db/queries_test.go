@@ -287,3 +287,31 @@ func TestTouchAPIKeyWritesAtMostOncePerMinute(t *testing.T) {
 		t.Fatalf("last_used_at changed after 30 s: %v", got.LastUsedAt)
 	}
 }
+
+func TestResetPassword(t *testing.T) {
+	ctx := context.Background()
+	database := openTemp(t)
+
+	if _, err := database.ResetPassword(ctx, "new-hash"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no user: err = %v, want ErrNotFound", err)
+	}
+
+	user, err := database.CreateFirstUser(ctx, "admin", "old-hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CreateSession(ctx, "token", user.ID, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	username, err := database.ResetPassword(ctx, "new-hash")
+	if err != nil || username != "admin" {
+		t.Fatalf("ResetPassword = %q, %v", username, err)
+	}
+	if user, _ := database.UserByName(ctx, "admin"); user.PasswordHash != "new-hash" {
+		t.Errorf("password hash = %q, want new-hash", user.PasswordHash)
+	}
+	if _, err := database.SessionUser(ctx, "token"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("old session: err = %v, want ErrNotFound", err)
+	}
+}

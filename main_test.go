@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/cwebb612/we-up/internal/config"
 	"github.com/cwebb612/we-up/internal/db"
 )
@@ -123,5 +125,52 @@ func TestRunCommands(t *testing.T) {
 	}
 	if err := run([]string{"healthcheck"}, portEnv, io.Discard, io.Discard); err == nil {
 		t.Error("healthcheck with no server: want error")
+	}
+}
+
+func TestResetPassword(t *testing.T) {
+	dir := t.TempDir()
+	env := func(key string) string {
+		if key == "WEUP_DATA_DIR" {
+			return dir
+		}
+		return ""
+	}
+
+	err := run([]string{"reset-password"}, env, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "no admin account") {
+		t.Fatalf("no user: err = %v, want no admin account error", err)
+	}
+
+	database, err := db.Open(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.CreateFirstUser(context.Background(), "admin", "old-hash"); err != nil {
+		t.Fatal(err)
+	}
+	database.Close()
+
+	var out bytes.Buffer
+	if err := run([]string{"reset-password"}, env, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	_, rest, found := strings.Cut(out.String(), "New password for admin: ")
+	password, _, _ := strings.Cut(rest, "\n")
+	if !found || len(password) < 20 {
+		t.Fatalf("output %q has no new password", out.String())
+	}
+
+	database, err = db.Open(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	user, err := database.UserByName(context.Background(), "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)) != nil {
+		t.Error("the printed password does not match the stored hash")
 	}
 }
