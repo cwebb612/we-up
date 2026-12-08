@@ -1,4 +1,4 @@
-# we-up
+# WE UP!
 
 A small, self-hosted uptime monitor for a home lab.
 Inspired by [Uptime Kuma](https://github.com/louislam/uptime-kuma).
@@ -7,6 +7,8 @@ Inspired by [Uptime Kuma](https://github.com/louislam/uptime-kuma).
 - Shows up/down history, uptime, latency, and outages in a web UI.
 - Sends a webhook when a monitor goes down or comes back up, and before an HTTPS certificate expires.
 - Has a REST API with API keys.
+
+![Home Page Screenshot](screenshots/home-page-test.png)
 
 ## Install
 
@@ -28,19 +30,9 @@ itself after a reboot.
    port, or a device), and enter its address.
 2. On the **Webhooks** page, add a webhook. We Up sends a test webhook when
    you add it.
-3. Stop something that you monitor. The monitor turns red and the webhook gets
-   a `monitor.down` event. Start it again to get `monitor.up`.
+3. Test by stopping something that you monitor. The monitor turns red and the webhook gets a `monitor.down` event. Start it again to get `monitor.up`.
 
 ## Everyday tasks
-
-**Upgrade** (take a backup first):
-
-```sh
-docker compose pull && docker compose up -d
-```
-
-To stay on one version, change `latest` in `docker-compose.yml` to a version
-from the [releases page](https://github.com/cwebb612/we-up/releases), such as `0.2.0`.
 
 **Back up and restore:**
 
@@ -65,8 +57,6 @@ docker compose exec we-up /we-up reset-password
 
 It prints a new password one time and logs out every browser.
 
-**Read the logs:** `docker compose logs -f we-up`
-
 ## Settings
 
 Change these in the `environment` part of `docker-compose.yml`, then run
@@ -77,18 +67,6 @@ Change these in the `environment` part of `docker-compose.yml`, then run
 | `WEUP_RETENTION_DAYS` | `90` | Days of history to keep |
 | `WEUP_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
 | `WEUP_PORT` | `3001` | Port inside the container. To use another port on the host, change only `ports` |
-
-## Behind a reverse proxy
-
-Point the proxy at port 3001. The proxy must send `X-Forwarded-Proto: https`,
-so that the login cookie stays on HTTPS. Caddy and Traefik do this. In nginx, add
-`proxy_set_header X-Forwarded-Proto $scheme;`.
-
-```
-uptime.home.example {
-    reverse_proxy localhost:3001
-}
-```
 
 ## Webhooks and API
 
@@ -104,9 +82,9 @@ uptime.home.example {
 
 ## Contributing
 
-[DESIGN.md](DESIGN.md) explains how We Up works and what it will not do.
+[DESIGN.md](DESIGN.md) explains how We Up was designed.
 [CLAUDE.md](CLAUDE.md) has the build commands, the conventions, and the
-release process.
+release process for agents.
 
 ## License
 
