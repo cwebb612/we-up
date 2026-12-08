@@ -16,7 +16,6 @@ on Docker Hub, for amd64 and arm64. On the machine that will run it (Docker with
 ```sh
 mkdir we-up && cd we-up
 curl -fsSLO https://raw.githubusercontent.com/cwebb612/we-up/main/docker-compose.yml
-docker compose pull
 docker compose up -d
 ```
 
@@ -25,7 +24,7 @@ Open `http://<host>:3001` and create the admin account. Data is in the
 
 To use one version, not the newest, change `latest` in `docker-compose.yml`
 to a version such as `0.1.0`. To build the image yourself from a clone, run
-`make docker` (it stamps the git commit as the version).
+`make docker` (it stamps the git commit as the version); `docker compose up -d` then uses that local image.
 
 ### Smoke test
 

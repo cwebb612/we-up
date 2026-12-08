@@ -340,13 +340,12 @@ through the UI or API.
 
 ## 9. Deployment
 
-- `docker-compose.yml`:
+- `docker-compose.yml` is for people who run the published image: no `build`, usage notes at the top:
 
   ```yaml
   services:
     we-up:
       image: chartester/we-up:latest
-      build: { context: ., args: { VERSION: "${VERSION:-dev}" } }   # `make docker` sets VERSION
       restart: unless-stopped
       ports: ["3001:3001"]
       volumes: ["we-up-data:/data"]                # named volume, writable by the non-root user

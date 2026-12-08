@@ -42,7 +42,7 @@ fmt: ## Format Go code
 	gofmt -w .
 
 docker: ## Build the image chartester/we-up:latest locally (with the version stamped)
-	VERSION=$(VERSION) docker compose build
+	docker build --build-arg VERSION=$(VERSION) -t chartester/we-up:latest .
 
 clean: ## Remove build output (keeps ui/dist/.gitkeep)
 	rm -rf bin
