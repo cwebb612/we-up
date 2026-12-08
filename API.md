@@ -32,7 +32,7 @@ Scripts send an API key:
 curl -H "Authorization: Bearer wu_1a2b3c4d_..." http://nas.lan:3001/api/v1/summary
 ```
 
-Create keys in the web UI (Settings → API keys) or with `POST /api-keys` while
+Create keys in the web UI (the **API keys** page) or with `POST /api-keys` while
 logged in. The full key is shown once. Keys are **read-only** unless created
 with `"read_only": false`.
 

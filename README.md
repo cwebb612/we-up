@@ -24,11 +24,12 @@ itself after a reboot.
 
 ## First steps
 
-1. Click **Add monitor** and enter a website, a `host:port`, or a host to ping.
-2. In **Settings**, add a webhook (for example an ntfy topic or a Home
-   Assistant webhook) and click **Test**.
+1. Click **Add a monitor**, pick what to watch (a website, a service on a
+   port, or a device), and enter its address.
+2. On the **Webhooks** page, add a webhook. We Up sends a test webhook when
+   you add it.
 3. Stop something that you monitor. The monitor turns red and the webhook gets
-   a `monitor.down` alert. Start it again to get `monitor.up`.
+   a `monitor.down` event. Start it again to get `monitor.up`.
 
 ## Everyday tasks
 
@@ -93,7 +94,7 @@ uptime.home.example {
 
 - [API.md](API.md), "What We Up sends", shows the webhook payload and how to
   check the `X-WeUp-Signature` header.
-- Create an API key in **Settings**, then read data with it:
+- Create an API key on the **API keys** page, then read data with it:
 
   ```sh
   curl -H "Authorization: Bearer wu_..." http://<host>:3001/api/v1/summary

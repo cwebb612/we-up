@@ -1,3 +1,5 @@
+export const apiDocsUrl = 'https://github.com/cwebb612/we-up/blob/main/API.md'
+
 export type Status = 'up' | 'down' | 'pending'
 export type MonitorStatus = Status | 'paused'
 export type MonitorType = 'http' | 'tcp' | 'ping'

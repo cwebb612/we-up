@@ -2,7 +2,7 @@
 import { computed, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { logout, session } from './auth'
-import MonitorList from './components/MonitorList.vue'
+import ConfirmDialog from './components/ConfirmDialog.vue'
 import { live, startPolling, stopPolling } from './live'
 
 const route = useRoute()
@@ -12,10 +12,9 @@ const loggedInLayout = computed(() => !route.meta.public && session.username !==
 
 watch(loggedInLayout, (loggedIn) => (loggedIn ? startPolling() : stopPolling()), { immediate: true })
 
-watch(
-  () => live.monitors.filter((monitor) => monitor.status === 'down').length,
-  (downCount) => (document.title = downCount > 0 ? `(${downCount} down) We Up` : 'We Up'),
-)
+const downCount = computed(() => live.monitors.filter((monitor) => monitor.status === 'down').length)
+
+watch(downCount, (count) => (document.title = count > 0 ? `(${count} down) We Up` : 'We Up'))
 
 async function onLogout() {
   await logout()
@@ -38,41 +37,53 @@ async function onLogout() {
 
   <template v-else>
     <header class="topbar">
-      <RouterLink to="/" class="brand">
-        <img src="/favicon.svg" alt="" width="24" height="24" />
-        <span>We Up</span>
-      </RouterLink>
-      <nav class="links">
-        <RouterLink to="/settings">Settings</RouterLink>
-        <span class="muted">{{ session.username }}</span>
-        <button class="btn" @click="onLogout">Log out</button>
-      </nav>
+      <div class="inner">
+        <RouterLink to="/" class="brand">
+          <img src="/favicon.svg" alt="" width="22" height="22" />
+          <span>We Up</span>
+        </RouterLink>
+        <nav class="links">
+          <RouterLink to="/" :class="{ current: route.path === '/' || route.path.startsWith('/monitors') }">
+            Monitors
+            <span v-if="downCount > 0" class="badge">{{ downCount }} down</span>
+          </RouterLink>
+          <RouterLink to="/webhooks" :class="{ current: route.path.startsWith('/webhooks') }">Webhooks</RouterLink>
+          <RouterLink to="/api-keys" :class="{ current: route.name === 'api-keys' }">API keys</RouterLink>
+        </nav>
+        <div class="account">
+          <span class="muted">{{ session.username }}</span>
+          <button class="link-button" @click="onLogout">Log out</button>
+        </div>
+      </div>
     </header>
-    <div class="layout">
-      <MonitorList class="side" />
-      <main>
-        <RouterView />
-      </main>
-    </div>
+    <p v-if="live.error" class="offline">Cannot reach the server: {{ live.error }} The data below can be old.</p>
+    <main>
+      <RouterView />
+    </main>
+    <ConfirmDialog />
   </template>
 </template>
 
 <style scoped>
 .topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 56px;
-  padding: 0 20px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-raised);
+}
+
+.inner {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  max-width: var(--page-width);
+  height: 56px;
+  margin: 0 auto;
+  padding: 0 20px;
 }
 
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  font-size: 1.15rem;
+  gap: 8px;
   font-weight: 700;
   color: var(--text);
   text-decoration: none;
@@ -80,31 +91,55 @@ async function onLogout() {
 
 .links {
   display: flex;
+  flex: 1;
+  gap: 4px;
+}
+
+.links a {
+  display: inline-flex;
   align-items: center;
-  gap: 16px;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  color: var(--text-muted);
+  text-decoration: none;
+}
+.links a:hover { color: var(--text); }
+.links a.current { background: var(--bg); color: var(--text); font-weight: 600; }
+
+.badge {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--down);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 600;
 }
 
-.layout {
-  display: grid;
-  grid-template-columns: minmax(280px, 380px) 1fr;
-  gap: 20px;
-  max-width: 1300px;
-  margin: 0 auto;
-  padding: 20px;
+.account {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
-.side {
-  align-self: start;
+.offline {
+  margin: 0;
+  padding: 8px 20px;
+  background: var(--down);
+  color: #fff;
+  text-align: center;
 }
 
 main {
-  min-width: 0; /* lets wide content scroll instead of widening the grid */
+  max-width: var(--page-width);
+  margin: 0 auto;
+  padding: 28px 20px 60px;
 }
 
-@media (max-width: 800px) {
-  .layout {
-    grid-template-columns: 1fr;
-  }
+@media (max-width: 700px) {
+  .inner { gap: 12px; }
+  .account .muted { display: none; }
+  .brand span { display: none; }
 }
 
 .center {

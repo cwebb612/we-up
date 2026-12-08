@@ -7,7 +7,7 @@ export const router = createRouter({
   routes: [
     { path: '/setup', name: 'setup', component: () => import('./pages/LoginPage.vue'), meta: { public: true } },
     { path: '/login', name: 'login', component: () => import('./pages/LoginPage.vue'), meta: { public: true } },
-    { path: '/', name: 'home', component: () => import('./pages/HomePage.vue') },
+    { path: '/', name: 'home', component: () => import('./pages/DashboardPage.vue') },
     { path: '/monitors/new', name: 'monitor-new', component: () => import('./pages/MonitorFormPage.vue') },
     {
       path: '/monitors/:id(\\d+)',
@@ -21,7 +21,15 @@ export const router = createRouter({
       component: () => import('./pages/MonitorFormPage.vue'),
       props: (route) => ({ id: Number(route.params.id) }),
     },
-    { path: '/settings', name: 'settings', component: () => import('./pages/SettingsPage.vue') },
+    { path: '/webhooks', name: 'webhooks', component: () => import('./pages/WebhooksPage.vue') },
+    {
+      path: '/webhooks/reference',
+      name: 'webhook-reference',
+      component: () => import('./pages/WebhookReferencePage.vue'),
+    },
+    { path: '/api-keys', name: 'api-keys', component: () => import('./pages/ApiKeysPage.vue') },
+    { path: '/settings', redirect: '/webhooks' },
+    { path: '/alerts', redirect: '/webhooks' },
     { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('./pages/NotFoundPage.vue') },
   ],
 })
