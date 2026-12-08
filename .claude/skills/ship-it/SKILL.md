@@ -21,9 +21,9 @@ Do these steps in order. After each step, give the user a one-line status
    `-race`). If it fails, stop and show the failing output. Do not continue.
 
 2. **Branch.** If the current branch is `main`, create and check out a new
-   branch named for the change, in kebab case: `milestone-N-<name>` for a
-   milestone, `fix-<name>` for a fix (see PLAN.md section 12). The repo
-   rule is one milestone or one fix per branch.
+   branch named for the change, in kebab case: `feature-<name>` for a
+   feature, `fix-<name>` for a fix. The repo rule is one feature or one fix
+   per branch.
 
 3. **Commit.** Only if there are uncommitted changes:
    - Run `git status --short` and read the list. Do not commit secrets,
@@ -39,7 +39,7 @@ Do these steps in order. After each step, give the user a one-line status
 5. **Open the pull request.** If the branch already has an open pull request
    (`gh pr view --json url`), report its URL and stop. Otherwise run
    `gh pr create --base main` with:
-   - A title under 70 characters, for example `Milestone 2: REST API and auth`.
+   - A title under 70 characters, for example `Add 30 and 90 day latency charts`.
    - A body with these sections, short and specific:
      - `## Summary`: 1 to 3 sentences on what the change does and why.
      - `## Changes`: at most 5 bullets, grouped by area (`internal/db`,
@@ -48,7 +48,7 @@ Do these steps in order. After each step, give the user a one-line status
        checklist (what to run, what to enter, what to confirm).
    - End the body with the attribution line the system gives for pull requests.
    - Add exactly one release label with `--label`: `bump:patch` for a fix,
-     `bump:minor` for a feature or milestone, `bump:major` only for a breaking
+     `bump:minor` for a feature, `bump:major` only for a breaking
      change (an API or database change that old clients or data cannot use).
      Say in the final message which label you picked and why.
 

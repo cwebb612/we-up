@@ -1,21 +1,21 @@
 # We Up: notes for agents
 
 We Up is a small, self-hosted uptime monitor for one
-person's home lab. `PLAN.md` is the source of truth for scope and behavior.
+person's home lab. `DESIGN.md` is the source of truth for scope and behavior.
 Read sections 1 and 3 before you change behavior.
 
 ## Principles
 
 - **Simple over clever.** This is an uptime checker, not a platform. Pick the
   plain, obvious solution. Three clear lines beat one clever abstraction.
-- **Stay in scope.** PLAN.md section 1 lists what is out. Do not add a feature,
-  option, or setting that the plan does not ask for.
+- **Stay in scope.** DESIGN.md section 1 lists what is out. Do not add a feature,
+  option, or setting that the owner did not ask for.
 - **Standard library first.** Go dependencies today: `modernc.org/sqlite`,
   `pro-bing`, `x/crypto` (bcrypt). Add a new one only when the standard library cannot do the job.
 - **Delete before you add.** If net/http, database/sql, or SQLite already does
   something, do not wrap or repeat it (for example: net/http already recovers
   handler panics).
-- **Keep the docs true.** When behavior changes, update PLAN.md in the same
+- **Keep the docs true.** When behavior changes, update DESIGN.md in the same
   commit. When an endpoint or field changes, update API.md too.
 
 ## Layout
@@ -85,9 +85,10 @@ make help    # everything else
 
 ## Workflow
 
-- One milestone or one fix per branch and pull request. Do not mix them.
+- One feature or one fix per branch and pull request. Do not mix them.
+  Name the branch `feature-<name>` or `fix-<name>`.
 - A pull request gets one release label: `bump:patch` (fix), `bump:minor`
-  (feature or milestone), or `bump:major` (breaking change). Merging it
+  (feature), or `bump:major` (breaking change). Merging it
   tags, releases, and publishes to Docker Hub (`.github/workflows/`).
   Never create tags or releases by hand.
 - Do not start dev servers or browser tests; the owner does manual testing.

@@ -7,6 +7,14 @@ import { live } from '../live'
 import HeartbeatBar from './HeartbeatBar.vue'
 
 const statuses: MonitorStatus[] = ['up', 'down', 'pending', 'paused']
+const listOrder: MonitorStatus[] = ['down', 'pending', 'up', 'paused']
+
+const sortedMonitors = computed(() =>
+  [...live.monitors].sort(
+    (first, second) =>
+      listOrder.indexOf(first.status) - listOrder.indexOf(second.status) || first.name.localeCompare(second.name),
+  ),
+)
 
 const counts = computed(() => {
   const byStatus: Record<MonitorStatus, number> = { up: 0, down: 0, pending: 0, paused: 0 }
@@ -27,7 +35,7 @@ const counts = computed(() => {
     <p v-if="live.error" class="error">{{ live.error }}</p>
     <p v-if="live.loaded && live.monitors.length === 0" class="muted">No monitors yet.</p>
 
-    <RouterLink v-for="monitor in live.monitors" :key="monitor.id" :to="`/monitors/${monitor.id}`" class="item">
+    <RouterLink v-for="monitor in sortedMonitors" :key="monitor.id" :to="`/monitors/${monitor.id}`" class="item">
       <div class="row">
         <span class="dot" :class="monitor.status" :title="monitor.status" />
         <span class="name">{{ monitor.name }}</span>

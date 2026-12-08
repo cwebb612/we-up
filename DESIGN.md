@@ -1,4 +1,4 @@
-# We Up — Plan
+# We Up — Design
 
 We Up is a small, self-hosted uptime monitor for one person's home lab / mini rack.
 It checks things, shows up/down history, alerts on change, and has a clean
@@ -6,11 +6,14 @@ REST API. It is small and opinionated on purpose.
 
 It runs as one Go binary with the web UI inside it. All data is in one SQLite file.
 
+This document says what We Up does, what it will not do, and why. When
+behavior changes, change this document in the same pull request.
+
 ---
 
 ## 1. Scope
 
-### In (MVP)
+### In
 
 | Area | What we build |
 |---|---|
@@ -32,7 +35,7 @@ built-in backup/restore, live push (SSE/WebSocket).
 
 Each of these is easy to add later because the code keeps clear seams:
 a new monitor type is one file that implements `Checker`, and a new alert
-channel is one file that implements `Sender`.
+channel is one more delivery path in `internal/alert`, next to the webhook one.
 
 ### Size target
 
@@ -255,7 +258,7 @@ The full reference, with every field and response shape, is in [API.md](API.md).
 | DELETE | `/monitors/{id}` | Delete with its heartbeats |
 | GET | `/monitors/{id}/heartbeats` | Raw results. `?since=&until=&limit=` |
 | GET | `/monitors/{id}/stats` | Uptime % and avg latency for 24 h, 7 d, 30 d, 90 d |
-| GET | `/monitors/{id}/latency` | Average latency in 144 buckets over `?window=24h` or `7d` (the UI's chart) |
+| GET | `/monitors/{id}/latency` | Average latency in 144 buckets over `?window=24h`, `7d`, `30d`, or `90d` (the UI's chart) |
 | GET | `/monitors/{id}/outages` | DOWN periods: start, end (null if ongoing), duration, first error message. `?since=&limit=` |
 | GET | `/webhooks` · POST | List · create (write access: webhook URLs often contain tokens) |
 | PATCH · DELETE | `/webhooks/{id}` | Update · delete |
@@ -397,7 +400,7 @@ we-up/
 ├── Dockerfile
 ├── docker-compose.yml
 ├── Makefile
-├── PLAN.md
+├── DESIGN.md
 ├── LICENSE
 └── README.md
 ```
@@ -414,22 +417,7 @@ we-up/
 
 ---
 
-## 12. Milestones
-
-| # | Milestone | Content | Estimate |
-|---|---|---|---|
-| 0 | Scaffold | Go module, DB open + migrations, Vite app, embed, Makefile, Dockerfile | 0.5 day |
-| 1 | Checks | Scheduler, state machine, HTTP/TCP/ping checkers, heartbeat writes, retention job | 1 day |
-| 2 | API + auth | Setup/login/sessions, API keys, all endpoints | 1 day |
-| 3 | Alerts + certs | Webhook queue, signature, test endpoint, cert expiry alerts | 0.5 day |
-| 4 | UI | Five screens | 1.5 days |
-| 5 | Ship | Compose file, README, run it in the rack | 0.5 day |
-
-**Total: about 5 days.**
-
----
-
-## 13. Ideas for later (not planned)
+## 12. Ideas for later (not built)
 
 DNS monitor · push monitor · Discord/ntfy native formats · simple status page ·
 maintenance pause window · Prometheus `/metrics`.
