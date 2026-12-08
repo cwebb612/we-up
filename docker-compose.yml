@@ -13,6 +13,9 @@ services:
     sysctls:
       # Lets the non-root process send ping (ICMP) packets.
       net.ipv4.ping_group_range: "0 2147483647"
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
 
 volumes:
   we-up-data:
